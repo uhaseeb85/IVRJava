@@ -6,9 +6,13 @@
         "pathIndex" : 0,
         "description" : "Account lookup",
         "requiredTokens" : [ "ACCOUNT_NUMBER" ],
-        "backupTokens" : null
+        "backupTokens" : null,
+        "riskWaivers" : null
       } ],
-      "maxRetriesPerToken" : 3
+      "maxRetriesPerToken" : 5,
+      "tokenRetryLimits" : null,
+      "lockoutSeconds" : 0,
+      "riskRequirements" : null
     },
     "STANDARD" : {
       "paths" : [ {
@@ -17,14 +21,19 @@
         "requiredTokens" : [ "ACCOUNT_NUMBER", "PIN" ],
         "backupTokens" : {
           "PIN" : [ "SSN_LAST4", "DATE_OF_BIRTH" ]
-        }
+        },
+        "riskWaivers" : null
       }, {
         "pathIndex" : 1,
         "description" : "Account + OTP fallback",
         "requiredTokens" : [ "ACCOUNT_NUMBER", "OTP" ],
-        "backupTokens" : null
+        "backupTokens" : null,
+        "riskWaivers" : null
       } ],
-      "maxRetriesPerToken" : 3
+      "maxRetriesPerToken" : 3,
+      "tokenRetryLimits" : null,
+      "lockoutSeconds" : 0,
+      "riskRequirements" : null
     },
     "ELEVATED" : {
       "paths" : [ {
@@ -33,16 +42,22 @@
         "requiredTokens" : [ "ACCOUNT_NUMBER", "PIN", "OTP" ],
         "backupTokens" : {
           "PIN" : [ "SSN_LAST4", "DATE_OF_BIRTH" ]
-        }
+        },
+        "riskWaivers" : null
       }, {
         "pathIndex" : 1,
         "description" : "Voice biometric fallback",
         "requiredTokens" : [ "ACCOUNT_NUMBER", "VOICE_PRINT", "OTP" ],
-        "backupTokens" : null
+        "backupTokens" : null,
+        "riskWaivers" : null
       } ],
-      "maxRetriesPerToken" : 2
+      "maxRetriesPerToken" : 2,
+      "tokenRetryLimits" : null,
+      "lockoutSeconds" : 0,
+      "riskRequirements" : null
     }
   },
+  "identificationOnly" : false,
   "levelDetermination" : {
     "rules" : [ {
       "description" : "Premium segment customers",
@@ -51,14 +66,19 @@
         "type" : "PARTY_ATTRIBUTE",
         "key" : "segment",
         "value" : "PREMIUM"
-      } ]
+      } ],
+      "riskConditions" : null
     }, {
       "description" : "Active account holders",
       "level" : "STANDARD",
       "conditions" : [ {
-        "type" : "PARTY_ACTIVE"
-      } ]
+        "type" : "PARTY_ACTIVE",
+        "key" : null,
+        "value" : null
+      } ],
+      "riskConditions" : null
     } ],
     "defaultLevel" : "STANDARD"
-  }
+  },
+  "risk" : null
 }

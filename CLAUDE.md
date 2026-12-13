@@ -80,6 +80,7 @@ src/main/java/com/yourco/ivr/
 ├── validator/              # TokenValidator interface + 7 stub implementations
 ├── partylookup/            # PartyLookupProvider interface + StubPartyLookupProvider
 ├── preference/             # CustomerPreferenceProvider interface + stub
+├── risk/                   # RiskFactorCatalog, RiskProfileService, RiskEvaluationEngine, RiskPolicyEngine
 └── exception/              # Custom RuntimeException subclasses
 
 src/main/ui/src/            # React admin console
@@ -155,7 +156,7 @@ mvn test                          # run everything
 mvn test -Dtest=IvrAuthIntegrationTest    # single class
 ```
 
-The stub implementations (`StubPartyLookupProvider`, `StubCustomerPreferenceProvider`) return hardcoded data — see these stubs to understand what test scenarios assume about parties and preferences.
+The stub implementations (`StubPartyLookupProvider`, `StubCustomerPreferenceProvider`, `StubRiskSignalProvider`) return hardcoded data — see these stubs to understand what test scenarios assume about parties, preferences, and risk attributes.
 
 ---
 

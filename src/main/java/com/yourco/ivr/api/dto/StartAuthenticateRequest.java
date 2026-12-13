@@ -24,4 +24,9 @@ public class StartAuthenticateRequest {
 
     @Schema(description = "Optional pre-collected token values submitted at session start (e.g. caller already entered account number before session began)")
     private Map<TokenType, String> initialTokens;
+
+    @Schema(description = "Optional risk signals for this call, keyed by factor code (TRUST_ID, SLX_SCORE, "
+        + "ANI_MATCH or a brand-declared factor). Overrides values derived by the risk provider; "
+        + "invalid codes or values are rejected with 400.", example = "{\"DEVICE_TRUST\":\"HIGH\"}")
+    private Map<String, String> riskSignals;
 }

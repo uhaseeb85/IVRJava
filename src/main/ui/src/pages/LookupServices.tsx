@@ -18,8 +18,6 @@ function TokenBadge({ token, active }: { token: string; active?: boolean }) {
 }
 
 function ServiceCard({ service, isBound }: { service: LookupService; isBound: boolean }) {
-  const statusColor = service.status === 'REGISTERED' ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600'
-  const statusBg = service.status === 'REGISTERED' ? 'bg-emerald-50 dark:bg-emerald-900/20 border-emerald-200 dark:border-emerald-800' : 'bg-amber-50'
 
   return (
     <div className={cn(

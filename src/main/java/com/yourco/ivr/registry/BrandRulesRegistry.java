@@ -1,5 +1,6 @@
 package com.yourco.ivr.registry;
 
+import com.yourco.ivr.domain.IvrSession;
 import com.yourco.ivr.domain.config.BrandAuthConfig;
 import com.yourco.ivr.exception.UnknownBrandException;
 import org.springframework.stereotype.Component;
@@ -54,6 +55,11 @@ public class BrandRulesRegistry {
             throw new UnknownBrandException(brandId);
         }
         return config;
+    }
+
+    /** Calls created before policy snapshots use the current configuration. */
+    public BrandAuthConfig forSession(IvrSession session) {
+        return session.getPolicySnapshot() != null ? session.getPolicySnapshot() : get(session.getBrandId());
     }
 
     /** Returns {@code true} if a config is loaded for {@code brandId}. */

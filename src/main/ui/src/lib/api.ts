@@ -1,9 +1,79 @@
+import {staffFetch} from './staff.ts'
 // Thin fetch wrappers for the REST API, shared by all UI pages.
+
+// ── Risk factors / conditions (shared by the test console and the brand editor) ──
+
+/** Value domain of a risk factor: a fixed token set, or a decimal within an optional range. */
+export type RiskValueType = 'ENUMERATED' | 'NUMERIC'
+
+/** Comparison applied by a risk condition. Ordering operators are numeric-only. */
+export type RiskOperator =
+  | 'EQUALS'
+  | 'NOT_EQUALS'
+  | 'IN'
+  | 'NOT_IN'
+  | 'GREATER_THAN'
+  | 'GREATER_OR_EQUAL'
+  | 'LESS_THAN'
+  | 'LESS_OR_EQUAL'
+
+/**
+ * A risk factor the caller can be classified by. `TRUST_ID`, `SLX_SCORE` and `ANI_MATCH` are
+ * built in; brands can declare more in `risk.factors` (see {@link RiskPolicy}).
+ */
+export interface RiskFactorDefinition {
+  /** Stable factor code referenced by conditions, e.g. `TRUST_ID`. Case-insensitive. */
+  code: string
+  /** Human-readable name, e.g. `Trust ID`. */
+  label?: string
+  valueType: RiskValueType
+  /** Allowed tokens for ENUMERATED factors; ignored for numeric ones. */
+  allowedValues?: string[] | null
+  /** Inclusive lower bound for NUMERIC factors. */
+  minValue?: number | null
+  /** Inclusive upper bound for NUMERIC factors. */
+  maxValue?: number | null
+  /** Value used when neither the request nor the provider supplies the factor. */
+  defaultValue?: string | null
+  description?: string
+  /** True for the platform-provided factors. */
+  builtIn?: boolean
+}
+
+/** A single predicate over a risk factor (level requirement, waiver guard, or routing rule). */
+export interface RiskCondition {
+  factor: string
+  operator: RiskOperator
+  /** Expected value for single-value operators (EQUALS, NOT_EQUALS, ordering). */
+  value?: string | null
+  /** Expected values for set operators (IN, NOT_IN). */
+  values?: string[] | null
+}
+
+/** A compensating control: while `when` passes, `waivedTokens` are dropped from a path. */
+export interface RiskWaiver {
+  waiverId?: string
+  description?: string
+  /** Conditions that must all pass for the waiver to apply; empty/absent means always. */
+  when?: RiskCondition[] | null
+  waivedTokens: string[]
+}
+
+/** Brand-level risk policy: reaction when a level's requirements are unmet, plus custom factors. */
+export interface RiskPolicy {
+  /** `CAP` (default) downgrades to a reachable level; `REDIRECT_TO_AGENT` sends the caller to an agent. */
+  onUnmetRequirement?: 'CAP' | 'REDIRECT_TO_AGENT' | null
+  factors?: RiskFactorDefinition[] | null
+}
 
 export interface BrandSummary {
   brandId: string
   levelRules?: Record<string, unknown>
   identificationOnly?: boolean
+  /** Present when the brand derives the auth level itself; absent/null for legacy brands. */
+  levelDetermination?: Record<string, unknown> | null
+  /** Optional risk policy (unmet-requirement action + brand-declared factors). */
+  risk?: RiskPolicy | null
 }
 
 export interface TransferPolicy {
@@ -27,14 +97,14 @@ export interface LookupBindings {
 // ── Brands ───────────────────────────────────────────────────────────────────
 
 export async function getBrands(): Promise<BrandSummary[]> {
-  const res = await fetch('/api/brands')
+  const res = await staffFetch('/api/brands')
   if (!res.ok) throw new Error(`Failed to load brands (${res.status})`)
   const data = await res.json()
   return Array.isArray(data) ? data : []
 }
 
 export function getBrand<T>(id: string): Promise<T> {
-  return fetch('/api/brands/' + encodeURIComponent(id)).then(r => {
+  return staffFetch('/api/brands/' + encodeURIComponent(id)).then(r => {
     if (!r.ok) throw new Error(`Failed to load brand (${r.status})`)
     return r.json()
   })
@@ -48,11 +118,15 @@ export function saveBrand<T extends { brandId: string; _existing?: boolean }>(cf
     method: isNew ? 'POST' : 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(cfg),
-  }).then(r => { if (!r.ok) throw new Error('Save failed'); return r.json() })
+  }).then(async r => {
+    const data = await r.json()
+    if (!r.ok) throw new Error(data.message || 'Save failed')
+    return data
+  })
 }
 
 export function deleteBrand(id: string): Promise<Response> {
-  return fetch('/api/brands/' + id, { method: 'DELETE' }).then(r => {
+  return staffFetch('/api/brands/' + id, { method: 'DELETE' }).then(r => {
     if (!r.ok) throw new Error(`Failed to delete brand (${r.status})`)
     return r
   })
@@ -60,7 +134,7 @@ export function deleteBrand(id: string): Promise<Response> {
 
 /** Clone a brand with a new ID. */
 export async function cloneBrand(sourceId: string, newBrandId: string): Promise<unknown> {
-  const res = await fetch('/api/brands/' + sourceId + '/clone', {
+  const res = await staffFetch('/api/brands/' + sourceId + '/clone', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ newBrandId }),
@@ -71,14 +145,14 @@ export async function cloneBrand(sourceId: string, newBrandId: string): Promise<
 
 /** Export a brand config as a downloadable JSON blob. */
 export async function exportBrandJson(id: string): Promise<Blob> {
-  const res = await fetch('/api/brands/' + id + '/export')
+  const res = await staffFetch('/api/brands/' + id + '/export')
   if (!res.ok) throw new Error('Export failed')
   return res.blob()
 }
 
 /** Import a brand config from a JSON string. */
 export async function importBrandFromJson(jsonContent: string): Promise<unknown> {
-  const res = await fetch('/api/brands/import', {
+  const res = await staffFetch('/api/brands/import', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ jsonContent }),
@@ -90,14 +164,14 @@ export async function importBrandFromJson(jsonContent: string): Promise<unknown>
 // ── Transfer Policies ────────────────────────────────────────────────────────
 
 export async function getTransferPolicies(): Promise<TransferPolicy[]> {
-  const res = await fetch('/api/transfers')
+  const res = await staffFetch('/api/transfers')
   if (!res.ok) throw new Error(`Failed to load transfer policies (${res.status})`)
   const data = await res.json()
   return Array.isArray(data) ? data : []
 }
 
 export async function saveTransferPolicies(policies: TransferPolicy[]): Promise<TransferPolicy[]> {
-  const res = await fetch('/api/transfers', {
+  const res = await staffFetch('/api/transfers', {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(policies),
@@ -120,12 +194,14 @@ export interface SessionSummary {
   matchedParty?: Record<string, unknown> | null
   transferredFrom?: string | null
   lockedUntil?: string | null
+  /** Risk signals resolved for the session (factor code → value); flat map on auth responses. */
+  riskProfile?: Record<string, string> | null
   createdAt: string
   lastActivityAt: string
 }
 
 export async function getActiveSessions(): Promise<SessionSummary[]> {
-  const res = await fetch('/api/admin/sessions')
+  const res = await staffFetch('/api/admin/sessions')
   if (!res.ok) throw new Error(`Failed to load sessions (${res.status})`)
   const data = await res.json()
   return Array.isArray(data) ? data : []
@@ -136,28 +212,39 @@ export async function searchSessions(params: { brandId?: string; status?: string
   if (params.brandId) qs.set('brandId', params.brandId)
   if (params.status) qs.set('status', params.status)
   if (params.callerId) qs.set('callerId', params.callerId)
-  const res = await fetch('/api/admin/sessions/search?' + qs.toString())
+  const res = await staffFetch('/api/admin/sessions/search?' + qs.toString())
   if (!res.ok) throw new Error(`Failed to search sessions (${res.status})`)
   const data = await res.json()
   return Array.isArray(data) ? data : []
 }
 
 export async function deleteSession(sessionId: string): Promise<void> {
-  const res = await fetch('/api/admin/sessions/' + sessionId, { method: 'DELETE' })
+  const res = await staffFetch('/api/admin/sessions/' + sessionId, { method: 'DELETE' })
   if (!res.ok) throw new Error('Failed to delete session')
 }
 
 // ── Admin: Lookup Services ───────────────────────────────────────────────────
 
 export async function getLookupServices(): Promise<LookupService[]> {
-  const res = await fetch('/api/lookup-services')
+  const res = await staffFetch('/api/lookup-services')
   if (!res.ok) throw new Error(`Failed to load lookup services (${res.status})`)
   const data = await res.json()
   return Array.isArray(data) ? data : []
 }
 
 export async function getLookupBindings(): Promise<LookupBindings> {
-  const res = await fetch('/api/lookup-services/bindings')
+  const res = await staffFetch('/api/lookup-services/bindings')
   if (!res.ok) throw new Error(`Failed to load bindings (${res.status})`)
   return res.json()
+}
+
+// ── Risk factors ─────────────────────────────────────────────────────────────
+
+/** Built-in risk factors, plus the selected brand's declared factors when `brandId` is given. */
+export async function getRiskFactors(brandId?: string): Promise<RiskFactorDefinition[]> {
+  const qs = brandId ? `?brandId=${encodeURIComponent(brandId)}` : ''
+  const res = await staffFetch('/api/risk-factors' + qs)
+  if (!res.ok) throw new Error(`Failed to load risk factors (${res.status})`)
+  const data = await res.json()
+  return Array.isArray(data) ? data : []
 }

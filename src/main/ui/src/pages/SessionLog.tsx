@@ -96,15 +96,15 @@ function groupByDate(sessions: SessionRecord[]) {
   return Array.from(map.entries()).map(([label, items]) => ({ label, items }))
 }
 
-export default function SessionLog() {
+export default function SessionLog({ brandId }: { brandId: string }) {
   const [sessions, setSessions] = useState<SessionRecord[]>([])
   const [search, setSearch] = useState('')
 
-  useEffect(() => { setSessions(loadSessions()) }, [])
+  useEffect(() => { setSessions(loadSessions().filter(session => session.brandId === brandId)) }, [brandId])
 
   const handleClear = () => {
-    if (!confirm('Clear all session history? This cannot be undone.')) return
-    clearSessions()
+    if (!confirm('Clear this brand’s simulation history? This cannot be undone.')) return
+    clearSessions(brandId)
     setSessions([])
   }
 
@@ -120,7 +120,7 @@ export default function SessionLog() {
     <div className="flex flex-col min-h-full">
       <div className="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 px-8 py-4 flex items-center justify-between gap-6 shrink-0">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Session Log</h1>
+          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Simulation history</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
             {sessions.length} session{sessions.length !== 1 ? 's' : ''} recorded · {todayCount} today
           </p>
@@ -150,7 +150,7 @@ export default function SessionLog() {
             <EmptyState
               icon={History}
               title="No session history yet"
-              subtitle="Test sessions from the Dashboard will appear here automatically"
+              subtitle="Test sessions from the call simulator will appear here automatically"
             />
           ) : filtered.length === 0 ? (
             <p className="text-sm text-slate-400 dark:text-slate-500 text-center py-8">No sessions match your filter</p>

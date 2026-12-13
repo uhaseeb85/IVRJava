@@ -16,8 +16,14 @@ public class ValidationResult {
     private final boolean valid;
     private final ValidationErrorCode errorCode;
     private final String message;
+    private final String section;
 
     private ValidationResult(boolean valid, ValidationErrorCode errorCode, String message) {
+        this(valid, errorCode, message, null);
+    }
+
+    private ValidationResult(boolean valid, ValidationErrorCode errorCode, String message, String section) {
+        this.section = section;
         this.valid = valid;
         this.errorCode = errorCode;
         this.message = message;
@@ -59,5 +65,15 @@ public class ValidationResult {
     /** The failure message; {@code null} when {@link #isValid()} is {@code true}. */
     public String getMessage() {
         return message;
+    }
+
+    /** Optional editor location for a configuration error. Token validation never sets it. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public String getSection() {
+        return section;
+    }
+
+    public ValidationResult inSection(String section) {
+        return valid ? this : new ValidationResult(false, errorCode, message, section);
     }
 }

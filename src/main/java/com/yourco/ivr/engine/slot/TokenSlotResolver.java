@@ -7,6 +7,7 @@ import com.yourco.ivr.domain.config.TokenPath;
 import com.yourco.ivr.engine.path.ActivePath;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -85,8 +86,16 @@ public class TokenSlotResolver {
         return accepted;
     }
 
-    public static TokenType findNextRequired(Set<TokenType> validated, TokenPath path) {
-        for (TokenType req : path.getRequiredTokens()) {
+    /**
+     * Returns the first required token not yet validated. {@code required} is the path's
+     * <em>effective</em> requirement set — already reduced by any risk waiver — so this method
+     * never prompts for a token the current risk profile waives.
+     */
+    public static TokenType findNextRequired(Set<TokenType> validated, Collection<TokenType> required) {
+        if (required == null) {
+            return null;
+        }
+        for (TokenType req : required) {
             if (!validated.contains(req)) {
                 return req;
             }

@@ -1,0 +1,121 @@
+{
+  "brandId" : "RISK_DEMO",
+  "risk" : {
+    "onUnmetRequirement" : "CAP",
+    "factors" : [ {
+      "code" : "DEVICE_TRUST",
+      "label" : "Device Trust",
+      "valueType" : "ENUMERATED",
+      "allowedValues" : [ "LOW", "HIGH" ],
+      "defaultValue" : "LOW",
+      "description" : "Device / browser reputation supplied by the IVR platform"
+    } ]
+  },
+  "levelRules" : {
+    "BASIC" : {
+      "paths" : [ {
+        "pathIndex" : 0,
+        "pathId" : "basic-account",
+        "description" : "Account lookup",
+        "requiredTokens" : [ "ACCOUNT_NUMBER" ],
+        "backupTokens" : null
+      } ],
+      "maxRetriesPerToken" : 3
+    },
+    "STANDARD" : {
+      "paths" : [ {
+        "pathIndex" : 0,
+        "pathId" : "standard-account-pin",
+        "description" : "Account + PIN",
+        "requiredTokens" : [ "ACCOUNT_NUMBER", "PIN" ],
+        "backupTokens" : {
+          "PIN" : [ "SSN_LAST4", "DATE_OF_BIRTH" ]
+        },
+        "riskWaivers" : [ {
+          "waiverId" : "strong-trust-pin",
+          "description" : "Strong trust waives the PIN",
+          "when" : [ {
+            "factor" : "TRUST_ID",
+            "operator" : "EQUALS",
+            "value" : "GREEN"
+          }, {
+            "factor" : "SLX_SCORE",
+            "operator" : "GREATER_OR_EQUAL",
+            "value" : "3"
+          } ],
+          "waivedTokens" : [ "PIN" ]
+        } ]
+      }, {
+        "pathIndex" : 1,
+        "pathId" : "standard-account-otp",
+        "description" : "Account + OTP fallback",
+        "requiredTokens" : [ "ACCOUNT_NUMBER", "OTP" ],
+        "backupTokens" : null
+      } ],
+      "maxRetriesPerToken" : 3,
+      "riskRequirements" : [ {
+        "factor" : "TRUST_ID",
+        "operator" : "NOT_EQUALS",
+        "value" : "RED"
+      } ]
+    },
+    "ELEVATED" : {
+      "paths" : [ {
+        "pathIndex" : 0,
+        "pathId" : "elevated-full",
+        "description" : "Full factor",
+        "requiredTokens" : [ "ACCOUNT_NUMBER", "PIN", "OTP" ],
+        "backupTokens" : {
+          "PIN" : [ "SSN_LAST4", "DATE_OF_BIRTH" ]
+        }
+      }, {
+        "pathIndex" : 1,
+        "pathId" : "elevated-voice",
+        "description" : "Voice biometric fallback",
+        "requiredTokens" : [ "ACCOUNT_NUMBER", "VOICE_PRINT", "OTP" ],
+        "backupTokens" : null
+      } ],
+      "maxRetriesPerToken" : 2,
+      "riskRequirements" : [ {
+        "factor" : "TRUST_ID",
+        "operator" : "EQUALS",
+        "value" : "GREEN"
+      }, {
+        "factor" : "SLX_SCORE",
+        "operator" : "GREATER_OR_EQUAL",
+        "value" : "1"
+      }, {
+        "factor" : "DEVICE_TRUST",
+        "operator" : "EQUALS",
+        "value" : "HIGH"
+      } ]
+    }
+  },
+  "levelDetermination" : {
+    "rules" : [ {
+      "ruleId" : "select-high-trust",
+      "description" : "High-trust callers",
+      "level" : "ELEVATED",
+      "conditions" : [ {
+        "type" : "PARTY_ACTIVE"
+      } ],
+      "riskConditions" : [ {
+        "factor" : "TRUST_ID",
+        "operator" : "EQUALS",
+        "value" : "GREEN"
+      }, {
+        "factor" : "SLX_SCORE",
+        "operator" : "GREATER_OR_EQUAL",
+        "value" : "3"
+      } ]
+    }, {
+      "ruleId" : "select-active-account",
+      "description" : "Active account holders",
+      "level" : "STANDARD",
+      "conditions" : [ {
+        "type" : "PARTY_ACTIVE"
+      } ]
+    } ],
+    "defaultLevel" : "BASIC"
+  }
+}

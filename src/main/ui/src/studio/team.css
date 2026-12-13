@@ -1,0 +1,47 @@
+.welcome {display:grid; place-items:center; overflow:auto; background:radial-gradient(ellipse at top left,var(--tint),transparent 65%),var(--bg)}
+.studio.access-shell {display:grid; grid-template-columns:1fr 1.05fr; width:min(955px,94%); margin:5vh auto; padding:0; gap:0; border-radius:22px; background:var(--paper); overflow:hidden; box-shadow:0 20px 65px #16255518; border:1px solid var(--line)}
+.access-art,.access-form {padding:clamp(30px,4vw,60px)}
+.access-art {min-height:495px; display:flex; flex-direction:column; justify-content:space-between; background:radial-gradient(ellipse at bottom left,#4542a0,transparent 70%),#131f39; color:white}
+.access-art .line:first-child {font-size:19px; font-weight:650}
+.access-art p {color:#cfdbff; line-height:1.7; font-size:15px}
+.access-art h1 {font-size:clamp(28px,3vw,38px); margin:10px 0 16px; letter-spacing:-1.25px; line-height:1.13}
+.access-art .line:last-child {font-size:12px; color:#ccdbf6}
+.access-form {justify-content:center; gap:21px}
+.access-form svg:not(button svg) {color:var(--primary)}
+.access-form .primary {justify-content:center; min-height:44px}
+.staff-badge {font-size:13px; margin:10px 12px; overflow-wrap:anywhere; padding-top:16px; border-top:1px solid #ffffff22}
+.staff-badge small {display:block; margin-top:6px; color:#acbdd9}
+.compact .staff-badge {display:none}
+.inbox-icon {position:relative}
+.inbox-icon b {position:absolute; top:-5px; right:-6px; font-size:10px; color:white; background:#574bdb; padding:1px 5px; border-radius:12px}
+.ticket-row {display:grid; grid-template-columns:1.45fr 1fr .78fr 20px; gap:18px; align-items:center; padding:17px 22px; border-top:1px solid var(--line)}
+.ticket-row:hover,.metrics button[aria-pressed=true] {background:var(--tint); color:var(--primary)}
+.ticket-row strong {display:block; margin-top:4px}
+.empty-work {text-align:center; align-items:center; border-top:1px solid var(--line); padding:48px 20px}
+.empty-work>svg {color:var(--primary); width:36px; height:36px}
+.policy-context {border-inline-start:4px solid var(--primary)}
+.policy-context h1 {overflow-wrap:anywhere}
+.policy-context .line,.home-heading,.queue-filters {flex-wrap:wrap}
+.policy-step-select {display:none}
+.selected-thread {outline:2px solid var(--primary); outline-offset:2px}
+.ticket-row>div {min-width:0; overflow-wrap:anywhere}
+.brand-grid .primary {justify-content:space-between; white-space:normal}
+.brand-grid .primary small {display:block; color:inherit}
+.policy-checklist .task span {min-width:0}
+.skip-workspace {position:fixed; inset:8px auto auto 8px; z-index:100; padding:10px 14px; border-radius:6px; background:var(--paper); color:var(--primary)}
+.skip-workspace:not(:focus) {clip-path:inset(50%); width:1px; height:1px; overflow:hidden}
+@media(max-width:720px) {
+ .studio.access-shell {grid-template-columns:1fr}
+ .access-art {min-height:0; padding:20px}
+ .access-art>div:not(:first-child){display:none}
+ .ticket-row {grid-template-columns:1fr auto; gap:8px}
+ .ticket-row>div:nth-child(2){grid-row:2;grid-column:1}
+ .ticket-row>svg {grid-row:1; grid-column:2}
+ .ticket-row>div:nth-child(3){grid-column:1}
+ .ticket-row>small {grid-column:1}
+ .workspace-navigation .policy-tabs {display:none}
+ .policy-step-select {display:flex; gap:12px; align-items:center; padding:8px 14px; border-top:1px solid var(--line)}
+ .policy-step-select select {flex:1; min-width:0}
+ .policy-context .line {gap:9px}
+ .queue-filters>* {width:100%}
+}

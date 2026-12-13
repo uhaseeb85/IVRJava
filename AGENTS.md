@@ -151,6 +151,7 @@ src/
 │   │   ├── lookup/            # Backend verification (SPI + registry + executor)
 │   │   ├── partylookup/       # ANI → Party resolution
 │   │   ├── preference/        # Customer preference provider
+│   │   ├── risk/              # Risk factor catalog + profile/policy/waiver evaluation
 │   │   ├── registry/          # Brand config loader
 │   │   ├── repository/        # SQLite session storage
 │   │   └── exception/         # Custom exceptions
@@ -167,6 +168,8 @@ config/brands/              # External brand JSON files (repo root)
 ├── brand_b.json
 ├── id_only_brand.json
 ├── id_only_no_rules.json
+├── path_risk_demo.json
+├── risk_demo.json
 └── test_brand.json
 
 config/transfers/           # External transfer policy files (repo root)
@@ -202,6 +205,7 @@ Add a new brand by creating a new `.json` file in the `config/brands/` directory
 | `ivr.session.cleanup.interval` | `60000` | Cleanup interval in ms |
 | `ivr.brands.config-dir` | `./config/brands` | External brand config directory |
 | `ivr.transfer.config-dir` | `./config/transfers` | External transfer policies directory |
+| `ivr.risk.stub-enabled` | `true` | Enable the stub `RiskSignalProvider` (dev/test only — set to `false` in production with a real provider) |
 
 ---
 
@@ -293,3 +297,4 @@ mvn test -Dtest=IvrAuthIntegrationTest
 - Raw token values are never persisted to the database (the `collected_tokens` column is always null). Values exist in memory only for the duration of a single request.
 - Session IDs are UUIDs — no sequential IDs.
 - Lockout is enforced server-side; cannot be bypassed by restarting the session.
+- **`riskSignals` are trusted platform input** — populate them only from the IVR/contact-center platform (which already vouches for `callerId`), never from end-caller input or by exposing the field to untrusted clients; a caller could otherwise self-declare `TRUST_ID=GREEN` and satisfy risk requirements. A real deployment must disable the stub risk provider (`ivr.risk.stub-enabled=false`), supply a real `RiskSignalProvider`, and control the network boundary of the authenticate API.

@@ -16,6 +16,7 @@ public class OpenApiConfig {
             .info(new Info()
                 .title("IVR Token Authentication Engine API")
                 .description("Multi-brand IVR Token Authentication Engine with progressive auth levels, " +
+                    "risk-adaptive level policies (trust / SLX / ANI-match signals), " +
                     "token sharing policies, and rule-driven path fallbacks.")
                 .version("1.1.0")
                 .contact(new Contact()

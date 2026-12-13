@@ -26,7 +26,9 @@ public final class ResponseAssembler {
             .phase(session.getPhase())
             .currentLevel(session.getCurrentLevel())
             .targetLevel(session.getTargetLevel())
-            .matchedPartyId(matchedPartyId(session));
+            .matchedPartyId(matchedPartyId(session))
+            .riskProfile(session.getRiskProfile() != null
+                ? session.getRiskProfile().asMap() : null);
     }
 
     public static AuthenticateResponse collecting(IvrSession session,

@@ -1,0 +1,38 @@
+{
+  "brandId" : "PATH_RISK",
+  "levelRules" : {
+    "BASIC" : {
+      "paths" : [ {
+        "pathIndex" : 0,
+        "description" : "Trusted caller — account number only",
+        "requiredTokens" : [ "ACCOUNT_NUMBER" ],
+        "riskConditions" : [ {
+          "factor" : "TRUST_ID",
+          "operator" : "EQUALS",
+          "value" : "GREEN"
+        }, {
+          "factor" : "SLX_SCORE",
+          "operator" : "GREATER_OR_EQUAL",
+          "value" : "3"
+        } ]
+      }, {
+        "pathIndex" : 1,
+        "description" : "Standard — account number + PIN",
+        "requiredTokens" : [ "ACCOUNT_NUMBER", "PIN" ]
+      } ],
+      "maxRetriesPerToken" : 3
+    },
+    "STANDARD" : {
+      "paths" : [ {
+        "pathIndex" : 0,
+        "description" : "Account + PIN + OTP",
+        "requiredTokens" : [ "ACCOUNT_NUMBER", "PIN", "OTP" ]
+      } ],
+      "maxRetriesPerToken" : 3
+    }
+  },
+  "levelDetermination" : {
+    "rules" : [ ],
+    "defaultLevel" : "BASIC"
+  }
+}

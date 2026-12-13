@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { Copy, Check, RotateCcw } from 'lucide-react'
 import { type SessionRecord, type SessionStep, upsertSession, loadSessions } from '../lib/sessions'
 import { LEVEL_ORDER, TOKEN_DEFAULTS, SAMPLE_CALLERS, tokenLabel, levelsForBrand } from '../lib/ivrMeta'
-import { type BrandSummary, getBrands } from '../lib/api'
+import { type BrandSummary, type RiskFactorDefinition, getBrands, getRiskFactors } from '../lib/api'
 import StatusBadge from '../components/StatusBadge'
 import CallSetupCard from '../components/dashboard/CallSetupCard'
 import ErrorBanner from '../components/dashboard/ErrorBanner'
@@ -10,15 +10,36 @@ import OnCallCard from '../components/dashboard/OnCallCard'
 import DevDetailsPanel from '../components/dashboard/DevDetailsPanel'
 import RecentSessionsList from '../components/dashboard/RecentSessionsList'
 
+// The resolved risk profile arrives as a flat factor → value map on every auth
+// response. Normalise it to string chips, dropping blank entries; null when the
+// backend supplied nothing (e.g. a brand with no risk policy).
+function readRiskProfile(data: Record<string, unknown> | null | undefined): Record<string, string> | null {
+  const raw = data?.riskProfile
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const entries = Object.entries(raw as Record<string, unknown>)
+    .filter(([, v]) => v != null && String(v) !== '')
+    .map(([k, v]) => [k, String(v)] as const)
+  return entries.length > 0 ? Object.fromEntries(entries) : null
+}
+
+// Only the factors the user actually filled in go on the wire. Null means
+// "omit the field entirely" — never send an empty riskSignals object.
+function riskSignalsPayload(signals: Record<string, string>): Record<string, string> | null {
+  const entries = Object.entries(signals)
+    .filter(([code, value]) => code.trim() !== '' && String(value).trim() !== '')
+    .map(([code, value]) => [code, String(value)] as const)
+  return entries.length > 0 ? Object.fromEntries(entries) : null
+}
+
 // Test Console orchestrator: owns all session/form/UI state and the API
 // handlers, and composes the three stages (setup → on-call → dev details)
 // from components/dashboard/.
-export default function Dashboard() {
+export default function Dashboard({ brandId }: { brandId: string }) {
   const [session, setSession] = useState<SessionRecord | null>(null)
   const [response, setResponse] = useState<Record<string, unknown> | null>(null)
   const [error, setError] = useState('')
   const [errorBody, setErrorBody] = useState('')
-  const [form, setForm] = useState<Record<string, string>>({ callerId: SAMPLE_CALLERS[0].ani })
+  const [form, setForm] = useState<Record<string, string>>({ brandId, callerId: SAMPLE_CALLERS[0].ani })
   const [loading, setLoading] = useState(false)
   const [copied, setCopied] = useState(false)
   const [copiedId, setCopiedId] = useState(false)
@@ -34,20 +55,42 @@ export default function Dashboard() {
   const [recentSessions, setRecentSessions] = useState<SessionRecord[]>([])
   const [showRecent, setShowRecent] = useState(false)
   const [showProcLog, setShowProcLog] = useState(true)
+  // Risk: factors available for the selected brand, the values the user typed
+  // (blank = "use provider/default"), and the profile the backend resolved.
+  const [riskFactors, setRiskFactors] = useState<RiskFactorDefinition[]>([])
+  const [riskSignals, setRiskSignals] = useState<Record<string, string>>({})
+  const [riskProfile, setRiskProfile] = useState<Record<string, string> | null>(null)
 
   useEffect(() => {
-    const all = loadSessions()
+    const all = loadSessions().filter(rec => rec.brandId === brandId)
     setRecentSessions(all.slice(0, 5))
     getBrands()
-      .then(brands => setStats(s => ({ ...s, brands })))
-      .catch(() => {})
+      .then(brands => setStats(s => ({ ...s, brands: brands.filter(b => b.brandId === brandId) })))
+      .catch(() => setError('Unable to load this brand. Please reload the page.'))
   }, [])
+
+  // Risk factors are brand-specific (built-ins + the brand's declared factors).
+  // Risk is optional: when the catalog call fails, silently show no controls.
+  useEffect(() => {
+    if (!form.brandId) {
+      setRiskFactors([])
+      setRiskSignals({})
+      return
+    }
+    let cancelled = false
+    getRiskFactors(form.brandId)
+      .then(factors => { if (!cancelled) setRiskFactors(factors) })
+      .catch(() => { if (!cancelled) setRiskFactors([]) })
+    // Factor codes are brand-scoped — drop stale values when the brand changes.
+    setRiskSignals({})
+    return () => { cancelled = true }
+  }, [form.brandId])
 
   const post = useCallback(async (body: Record<string, unknown>): Promise<Record<string, unknown> | null> => {
     setError('')
     setErrorBody('')
     setLoading(true)
-    setLastRequest(body)
+    setLastRequest('tokenValue' in body ? { ...body, tokenValue: '[hidden]' } : body)
     setShowRequest(false)
     const start = performance.now()
     try {
@@ -85,10 +128,19 @@ export default function Dashboard() {
       payload.currentLevel = 'NONE'
       payload.validatedTokens = ['ACCOUNT_NUMBER']
       payload.targetLevel = form.transferLevel || brandLevels[0] || 'STANDARD'
+    } else if (needsTargetLevel) {
+      // Brands without levelDetermination rules cannot derive a level — the backend
+      // rejects the call unless the caller supplies one.
+      payload.targetLevel = chosenTargetLevel
     }
+    // Optional risk signals (start and transfer both accept them). Omitted when blank.
+    const risk = riskSignalsPayload(riskSignals)
+    if (risk) payload.riskSignals = risk
     const data = await post(payload)
     if (!data) return
     setResponse(data)
+    const resolvedRisk = readRiskProfile(data)
+    if (resolvedRisk) setRiskProfile(resolvedRisk)
     const derived = data.targetLevel ? ` → system requires ${String(data.targetLevel)}` : ''
     const step: SessionStep = {
       at: new Date().toISOString(),
@@ -105,27 +157,34 @@ export default function Dashboard() {
       targetLevel: String(data.targetLevel ?? 'NONE'),
       startedAt: new Date().toISOString(),
       finalStatus: String(data.status ?? 'COLLECTING'),
+      riskProfile: resolvedRisk,
       steps: [step],
     }
     setSession(rec)
     upsertSession(rec)
-    setRecentSessions(loadSessions().slice(0, 5))
+    setRecentSessions(loadSessions().filter(rec => rec.brandId === brandId).slice(0, 5))
   }
 
   const appendStep = (step: SessionStep, data: Record<string, unknown>) => {
     if (!session) return
+    // The risk profile is fixed once resolved, but carry the latest one forward so
+    // chips survive token/escalation steps and a restored session.
+    const resolvedRisk = readRiskProfile(data) ?? session.riskProfile ?? null
+    if (resolvedRisk) setRiskProfile(resolvedRisk)
     const updated: SessionRecord = {
       ...session,
+      targetLevel: String(data.targetLevel ?? session.targetLevel),
+      riskProfile: resolvedRisk,
       steps: [...session.steps, step],
       finalStatus: String(data.status ?? session.finalStatus),
     }
     setSession(updated)
     upsertSession(updated)
-    setRecentSessions(loadSessions().slice(0, 5))
+    setRecentSessions(loadSessions().filter(rec => rec.brandId === brandId).slice(0, 5))
   }
 
   const submitToken = async () => {
-    if (!session) return
+    if (!session || loading) return
     const payload = {
       sessionId: session.id,
       tokenType: form.tokenType || 'PIN',
@@ -174,7 +233,6 @@ export default function Dashboard() {
     const data = await post({ sessionId: session.id, targetLevel: level })
     if (!data) return
     setResponse(data)
-    setSession(s => (s ? { ...s, targetLevel: level } : s))
     appendStep({
       at: new Date().toISOString(),
       type: 'escalate',
@@ -193,15 +251,19 @@ export default function Dashboard() {
     setLastRequest(null)
     setLastTiming(null)
     setShowAdvanced(false)
+    setRiskSignals({})
+    setRiskProfile(null)
     setForm(f => ({ brandId: f.brandId, callerId: f.callerId || SAMPLE_CALLERS[0].ani }))
   }
 
   const restoreSession = (rec: SessionRecord) => {
     reset()
+    setForm({ brandId: rec.brandId, callerId: rec.callerId })
     setSession(rec)
-    if (rec.steps.length > 0) {
-      setResponse(rec.steps[rec.steps.length - 1].response)
-    }
+    const last = rec.steps.length > 0 ? rec.steps[rec.steps.length - 1].response : null
+    if (last) setResponse(last)
+    const rp = rec.riskProfile ?? readRiskProfile(last)
+    if (rp) setRiskProfile(rp)
   }
 
   const copyJSON = () => {
@@ -245,7 +307,12 @@ export default function Dashboard() {
   const selectedBrand = stats.brands.find(b => b.brandId === form.brandId)
   const brandLevels = levelsForBrand(selectedBrand)
   const idOnly = !!selectedBrand?.identificationOnly
-  const canPlaceCall = !!form.brandId && !loading
+  // Legacy brands (no levelDetermination) need an explicit target level from the caller.
+  const needsTargetLevel = !idOnly && !!selectedBrand && !selectedBrand.levelDetermination
+  const chosenTargetLevel = form.targetLevel && brandLevels.includes(form.targetLevel)
+    ? form.targetLevel
+    : (brandLevels[0] ?? 'STANDARD')
+  const canPlaceCall = !!selectedBrand && !loading
 
   const acceptedTokens = (response?.acceptedTokens as string[] | undefined) ?? []
   const activeToken = form.tokenType || nextRequired || 'PIN'
@@ -257,6 +324,9 @@ export default function Dashboard() {
   const identified = currentStatus === 'AUTHENTICATED' && (idOnly || currentLevel.toUpperCase() === 'NONE')
 
   const procLog = response?.processingLog as Array<{ level: string; message: string }> | undefined
+
+  // Prefer the freshest resolved profile; fall back to the one stored on the session record.
+  const currentRiskProfile = riskProfile ?? session?.riskProfile ?? null
 
   return (
     <div className="flex flex-col min-h-full">
@@ -299,10 +369,15 @@ export default function Dashboard() {
               setForm={setForm}
               idOnly={idOnly}
               brandLevels={brandLevels}
+              needsTargetLevel={needsTargetLevel}
+              targetLevel={chosenTargetLevel}
               canPlaceCall={canPlaceCall}
               loading={loading}
               showAdvanced={showAdvanced}
               setShowAdvanced={setShowAdvanced}
+              riskFactors={riskFactors}
+              riskSignals={riskSignals}
+              setRiskSignals={setRiskSignals}
               onPlaceCall={placeCall}
             />
           )}
@@ -328,6 +403,7 @@ export default function Dashboard() {
               higherLevels={higherLevels}
               activeToken={activeToken}
               alternatives={alternatives}
+              riskProfile={currentRiskProfile}
               onSubmitToken={submitToken}
               onEscalate={escalate}
               onReset={reset}

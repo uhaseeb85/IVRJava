@@ -7,6 +7,7 @@ import com.yourco.ivr.domain.AuthLevel;
 import com.yourco.ivr.domain.CustomerPreference;
 import com.yourco.ivr.domain.IvrSession;
 import com.yourco.ivr.domain.Party;
+import com.yourco.ivr.domain.RiskProfile;
 import com.yourco.ivr.domain.SessionPhase;
 import com.yourco.ivr.domain.SessionStatus;
 import com.yourco.ivr.domain.TokenType;
@@ -92,10 +93,10 @@ public class SqliteSessionRepository implements SessionRepository {
         String sql = "INSERT INTO ivr_session " +
             "(session_id, brand_id, caller_id, current_level, target_level, status, " +
             "phase, collected_tokens, validated_tokens, attempt_counts, active_path_index, " +
-            "candidate_parties, matched_party, customer_preferences, " +
+            "candidate_parties, matched_party, customer_preferences, risk_profile, " +
             "disambiguation_attempt, version, transferred_from, locked_until, created_at, " +
-            "last_activity_at) " +
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            "last_activity_at, policy_snapshot) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
         // Column order: session_id, <shared payload>, created_at, last_activity_at
         List<Object> params = new ArrayList<>();
@@ -104,6 +105,7 @@ public class SqliteSessionRepository implements SessionRepository {
         params.add(toIso(session.getCreatedAt()));
         params.add(toIso(session.getLastActivityAt()));
 
+        params.add(toJson(session.getPolicySnapshot()));
         jdbc.update(sql, params.toArray());
     }
 
@@ -115,7 +117,7 @@ public class SqliteSessionRepository implements SessionRepository {
             "brand_id = ?, caller_id = ?, current_level = ?, target_level = ?, status = ?, " +
             "phase = ?, collected_tokens = ?, validated_tokens = ?, attempt_counts = ?, " +
             "active_path_index = ?, candidate_parties = ?, " +
-            "matched_party = ?, customer_preferences = ?, disambiguation_attempt = ?, " +
+            "matched_party = ?, customer_preferences = ?, risk_profile = ?, disambiguation_attempt = ?, " +
             "version = ?, transferred_from = ?, locked_until = ?, last_activity_at = ? " +
             "WHERE session_id = ? AND version = ?";
 
@@ -151,6 +153,7 @@ public class SqliteSessionRepository implements SessionRepository {
         params.add(toJson(session.getCandidateParties()));
         params.add(toJson(session.getMatchedParty()));
         params.add(toJson(session.getCustomerPreferences()));
+        params.add(toJson(session.getRiskProfile()));
         params.add(session.getDisambiguationAttemptCount());
         params.add(version);
         params.add(session.getTransferredFrom());
@@ -239,6 +242,7 @@ public class SqliteSessionRepository implements SessionRepository {
         IvrSession s = new IvrSession();
         s.setSessionId(rs.getString("session_id"));
         s.setBrandId(rs.getString("brand_id"));
+        s.setPolicySnapshot(fromJsonSingle(rs.getString("policy_snapshot"), com.yourco.ivr.domain.config.BrandAuthConfig.class));
         s.setCallerId(rs.getString("caller_id"));
         try {
             s.setCurrentLevel(AuthLevel.valueOf(rs.getString("current_level")));
@@ -262,6 +266,8 @@ public class SqliteSessionRepository implements SessionRepository {
         s.setCandidateParties(fromJsonPartyList(rs.getString("candidate_parties")));
         s.setMatchedParty(fromJsonSingle(rs.getString("matched_party"), Party.class));
         s.setCustomerPreferences(fromJsonSingle(rs.getString("customer_preferences"), CustomerPreference.class));
+        RiskProfile riskProfile = fromJsonSingle(rs.getString("risk_profile"), RiskProfile.class);
+        s.setRiskProfile(riskProfile != null ? riskProfile : new RiskProfile());
         s.setDisambiguationAttemptCount(rs.getInt("disambiguation_attempt"));
         s.setVersion(rs.getInt("version"));
         s.setTransferredFrom(rs.getString("transferred_from"));

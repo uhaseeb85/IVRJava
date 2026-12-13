@@ -13,6 +13,7 @@ import lombok.NoArgsConstructor;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 @Data
 @Builder
@@ -53,6 +54,11 @@ public class AuthenticateResponse {
     @Schema(description = "ID of the matched party once disambiguation resolves (null otherwise)")
     private String matchedPartyId;
 
+    @Schema(description = "Risk signals resolved for this session (factor code → value), "
+        + "e.g. TRUST_ID=GREEN, SLX_SCORE=4, ANI_MATCH=MATCH, plus any brand-declared factors. "
+        + "Absent factors never satisfy a policy condition. Risk values are classifications, not credentials.")
+    private Map<String, String> riskProfile;
+
     @Schema(description = "Step-by-step processing log (only present on token-submission requests). "
         + "Shows validation outcome, backup resolution, attempt counts, and path transitions. "
         + "Token values are never included.")
@@ -67,6 +73,8 @@ public class AuthenticateResponse {
             .targetLevel(session.getTargetLevel())
             .matchedPartyId(session.getMatchedParty() != null
                 ? session.getMatchedParty().getPartyId() : null)
+            .riskProfile(session.getRiskProfile() != null
+                ? session.getRiskProfile().asMap() : null)
             .build();
     }
 }

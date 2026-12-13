@@ -40,4 +40,10 @@ public class AuthenticateRequest {
 
     @Schema(description = "Optional pre-collected tokens submitted at session start")
     private Map<TokenType, String> initialTokens;
+
+    @Schema(description = "Optional risk signals supplied by the IVR platform (start/transfer only). "
+        + "Keys are factor codes — TRUST_ID (RED/GREEN), SLX_SCORE (-5..5), ANI_MATCH "
+        + "(MATCH/PARTIAL/NO_MATCH) or a brand-declared factor. Overrides provider-derived values.",
+        example = "{\"TRUST_ID\":\"GREEN\",\"SLX_SCORE\":\"4\"}")
+    private Map<String, String> riskSignals;
 }

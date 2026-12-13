@@ -50,6 +50,18 @@ public class LevelRule {
     /** Duration in seconds the session stays locked after all retry paths are exhausted. */
     private int lockoutSeconds;
 
+    /**
+     * Risk conditions that must all hold for this level to be reachable. When any fails the
+     * brand's {@code risk.onUnmetRequirement} policy decides between capping the session to a
+     * lower eligible level and redirecting to an agent.
+     *
+     * <p>Example: {@code [ { "factor": "TRUST_ID", "operator": "EQUALS", "value": "GREEN" } ]}.
+     * Null/empty means risk never restricts this level (the default).
+     *
+     * @see com.yourco.ivr.domain.config.RiskCondition
+     */
+    private List<RiskCondition> riskRequirements;
+
     /** Returns the retry limit for {@code tokenType}, using the per-token override if configured. */
     public int getMaxRetriesFor(TokenType tokenType) {
         if (tokenRetryLimits != null && tokenRetryLimits.containsKey(tokenType)) {

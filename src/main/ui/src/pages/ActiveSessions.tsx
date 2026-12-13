@@ -1,6 +1,5 @@
 import { useState, useEffect } from 'react'
 import { PhoneOff, RefreshCw, Search, XCircle, Trash2, Phone, ChevronDown, ChevronUp } from 'lucide-react'
-import { cn } from '../lib/utils'
 import { getActiveSessions, searchSessions, deleteSession, type SessionSummary } from '../lib/api'
 import EmptyState from '../components/EmptyState'
 import StatusBadge from '../components/StatusBadge'
@@ -116,11 +115,11 @@ function SessionRow({ session, onRefresh }: { session: SessionSummary; onRefresh
   )
 }
 
-export default function ActiveSessions() {
+export default function ActiveSessions({ brandId }: { brandId: string }) {
   const [sessions, setSessions] = useState<SessionSummary[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
-  const [filterBrand, setFilterBrand] = useState('')
+  const [filterBrand, setFilterBrand] = useState(brandId)
   const [filterStatus, setFilterStatus] = useState('')
   const [filterCaller, setFilterCaller] = useState('')
 
@@ -141,7 +140,7 @@ export default function ActiveSessions() {
     }
   }
 
-  useEffect(() => { load() }, [])
+  useEffect(() => { load(brandId) }, [brandId])
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault()

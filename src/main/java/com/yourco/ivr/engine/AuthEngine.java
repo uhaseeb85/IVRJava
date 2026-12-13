@@ -11,6 +11,7 @@ import com.yourco.ivr.domain.config.BrandAuthConfig;
 import com.yourco.ivr.domain.config.LevelRule;
 import com.yourco.ivr.domain.config.TokenPath;
 import com.yourco.ivr.exception.BrandConfigException;
+import com.yourco.ivr.exception.RiskRequirementException;
 import com.yourco.ivr.exception.SessionLockedException;
 import com.yourco.ivr.exception.SessionNotFoundException;
 import com.yourco.ivr.engine.path.ActivePath;
@@ -18,8 +19,12 @@ import com.yourco.ivr.engine.path.ActivePathManager;
 import com.yourco.ivr.engine.preference.PreferenceFilter;
 import com.yourco.ivr.engine.slot.TokenSlotResolver;
 import com.yourco.ivr.engine.validation.ExternalValidator;
+import com.yourco.ivr.domain.config.RiskUnmetAction;
 import com.yourco.ivr.registry.BrandRulesRegistry;
 import com.yourco.ivr.repository.SessionRepository;
+import com.yourco.ivr.risk.RiskDecision;
+import com.yourco.ivr.risk.RiskEvaluationEngine;
+import com.yourco.ivr.risk.RiskPolicyEngine;
 import com.yourco.ivr.validator.ValidationResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -49,6 +54,9 @@ public class AuthEngine {
     private final TokenSlotResolver slotResolver;
     private final ExternalValidator externalValidator;
     private final AttemptCoordinator attemptCoordinator;
+    private final RiskEvaluationEngine riskEvaluation;
+    private final RiskPolicyEngine riskPolicy;
+    private final AuthPolicyApplier authPolicyApplier;
 
     public AuthEngine(BrandRulesRegistry rulesRegistry,
                       SessionRepository sessionRepo,
@@ -57,7 +65,10 @@ public class AuthEngine {
                       ActivePathManager pathManager,
                       TokenSlotResolver slotResolver,
                       ExternalValidator externalValidator,
-                      AttemptCoordinator attemptCoordinator) {
+                      AttemptCoordinator attemptCoordinator,
+                      RiskEvaluationEngine riskEvaluation,
+                      RiskPolicyEngine riskPolicy,
+                      AuthPolicyApplier authPolicyApplier) {
         this.rulesRegistry = rulesRegistry;
         this.sessionRepo = sessionRepo;
         this.promptResolver = promptResolver;
@@ -66,6 +77,9 @@ public class AuthEngine {
         this.slotResolver = slotResolver;
         this.externalValidator = externalValidator;
         this.attemptCoordinator = attemptCoordinator;
+        this.riskEvaluation = riskEvaluation;
+        this.riskPolicy = riskPolicy;
+        this.authPolicyApplier = authPolicyApplier;
     }
 
     // ── Public API ───────────────────────────────────────────────────────────
@@ -88,7 +102,7 @@ public class AuthEngine {
             return AuthenticateResponse.fromSession(session);
         }
 
-        BrandAuthConfig config = rulesRegistry.get(session.getBrandId());
+        BrandAuthConfig config = rulesRegistry.forSession(session);
         session.getCollectedTokens().put(tokenType, tokenValue);
 
         if (session.getPhase() == SessionPhase.DISAMBIGUATION) {
@@ -113,7 +127,7 @@ public class AuthEngine {
         verifyCallerOwnership(session, callerId);
         AuthLevel current = session.getCurrentLevel();
 
-        BrandAuthConfig config = rulesRegistry.get(session.getBrandId());
+        BrandAuthConfig config = rulesRegistry.forSession(session);
         if (config.isIdentificationOnly()) {
             throw new IllegalArgumentException("Escalation is not supported for identification-only brands");
         }
@@ -140,6 +154,14 @@ public class AuthEngine {
                 + session.getCustomerPreferences().getMaxAllowedLevel() + ")");
         }
 
+        // Risk policy: an explicit escalation is never silently downgraded — deny it instead.
+        RiskDecision riskDecision = riskPolicy.evaluate(config, session.getRiskProfile(), newTarget, current);
+        if (riskDecision.isBlocked() || riskDecision.isCapped()) {
+            throw new RiskRequirementException(newTarget,
+                "Escalation to " + newTarget + " is not permitted by the brand risk policy: "
+                + riskDecision.describeUnmet());
+        }
+
         log.info("AUTH [{}] brand={} caller={} escalate {} -> {}",
             sessionId, session.getBrandId(), session.getCallerId(), current, newTarget);
 
@@ -153,7 +175,7 @@ public class AuthEngine {
             return finalizeIdentification(session);
         }
         if (config.isIdentificationOnly()) {
-            markCollectedTokensSatisfyingNoneRule(session, config, externalValidator);
+            markCollectedTokensSatisfyingNoneRule(session, config);
         }
         return evaluateProgress(session, config);
     }
@@ -161,12 +183,12 @@ public class AuthEngine {
     /**
      * For identification-only brands with NONE-level rules: any already-collected token that a
      * NONE path requires is promoted to a validated token, so progress evaluation can confirm it.
+     * Requirements are evaluated in their <em>effective</em> form, i.e. after risk waivers.
      */
-    private static void markCollectedTokensSatisfyingNoneRule(IvrSession session, BrandAuthConfig config,
-                                                             ExternalValidator externalValidator) {
+    private void markCollectedTokensSatisfyingNoneRule(IvrSession session, BrandAuthConfig config) {
         LevelRule noneRule = config.getLevelRules().get(AuthLevel.NONE);
         for (TokenType collected : session.getCollectedTokens().keySet()) {
-            if (isRequiredByAnyPath(noneRule, collected)) {
+            if (isRequiredByAnyPath(config, session, noneRule, collected)) {
                 ValidationResult vr = externalValidator.validate(session, collected,
                     session.getCollectedTokens().get(collected));
                 if (vr.isValid()) {
@@ -176,9 +198,13 @@ public class AuthEngine {
         }
     }
 
-    private static boolean isRequiredByAnyPath(LevelRule rule, TokenType token) {
+    private boolean isRequiredByAnyPath(BrandAuthConfig config, IvrSession session,
+                                        LevelRule rule, TokenType token) {
+        if (rule == null || rule.getPaths() == null) {
+            return false;
+        }
         for (TokenPath path : rule.getPaths()) {
-            if (path.getRequiredTokens().contains(token)) {
+            if (riskEvaluation.effectiveRequiredTokens(config, session.getRiskProfile(), path).contains(token)) {
                 return true;
             }
         }
@@ -186,6 +212,17 @@ public class AuthEngine {
     }
 
     public AuthenticateResponse evaluateProgress(IvrSession session, BrandAuthConfig config) {
+        // Risk gate: cap to the highest level the caller's risk profile permits (or block).
+        RiskDecision riskDecision = riskPolicy.evaluate(config, session.getRiskProfile(),
+            session.getTargetLevel(), session.getCurrentLevel());
+        if (riskDecision.isBlocked()) {
+            return riskDenied(session, config, riskDecision);
+        }
+        if (riskDecision.isCapped()) {
+            session.setTargetLevel(riskDecision.getEffectiveLevel());
+            sessionRepo.save(session);
+        }
+
         ActivePath active = pathManager.resolveActivePath(session, config);
         if (active.rule() == null) {
             throw new BrandConfigException("No rule defined for level: " + session.getTargetLevel()
@@ -198,18 +235,17 @@ public class AuthEngine {
         LevelRule rule = active.rule();
         TokenPath activePath = active.path();
 
-        TokenType nextToken = TokenSlotResolver.findNextRequired(session.getValidatedTokens(), activePath);
-        if (nextToken == null) {
+        Set<TokenType> effectiveRequired = riskEvaluation.effectiveRequiredTokens(
+            config, session.getRiskProfile(), activePath);
+        TokenType originalRequired = TokenSlotResolver.findNextRequired(session.getValidatedTokens(), effectiveRequired);
+        if (originalRequired == null) {
             return completeAuthentication(session, config);
         }
 
-        TokenType originalRequired = nextToken;
-        if (PreferenceFilter.isBlocked(session, nextToken)) {
-            nextToken = PreferenceFilter.findAlternativeToken(session, activePath, nextToken);
-            if (nextToken == null) {
-                return pathManager.advanceToNextPathOrFail(session, config, rule, active.index(),
-                    this::evaluateProgress);
-            }
+        TokenType nextToken = PreferenceFilter.promptForSlot(session, activePath, originalRequired);
+        if (nextToken == null) {
+            return pathManager.advanceToNextPathOrFail(session, config, rule, active.index(),
+                this::evaluateProgress);
         }
 
         session.setStatus(SessionStatus.COLLECTING);
@@ -244,7 +280,8 @@ public class AuthEngine {
             return failSession(session, "Authentication failed. All retry attempts exhausted.");
         }
 
-        TokenType nextRequired = TokenSlotResolver.findNextRequired(session.getValidatedTokens(), active.path());
+        TokenType nextRequired = TokenSlotResolver.findNextRequired(session.getValidatedTokens(),
+            riskEvaluation.effectiveRequiredTokens(config, session.getRiskProfile(), active.path()));
         List<TokenType> acceptedForSlot = slotResolver.buildAcceptedTokens(session, active.path(),
             nextRequired, nextRequired, t -> PreferenceFilter.isBlocked(session, t));
 
@@ -321,7 +358,16 @@ public class AuthEngine {
             log.info("AUTH [{}] brand={} caller={} disambiguation resolved party={}",
                 session.getSessionId(), session.getBrandId(), session.getCallerId(),
                 session.getMatchedParty() != null ? session.getMatchedParty().getPartyId() : "null");
-            return onPartyResolved(session, config);
+            // The party is known only now: resolve risk signals and apply level/risk policy
+            // exactly as the single-party start path does. Request-supplied risk signals were
+            // stored on the session at creation, so pass null to reuse them.
+            List<ProcessingEvent> procLog = new ArrayList<>();
+            authPolicyApplier.applyOnPartyResolved(session, config, null, procLog);
+            AuthenticateResponse resolved = onPartyResolved(session, config);
+            if (!procLog.isEmpty()) {
+                resolved.setProcessingLog(procLog);
+            }
+            return resolved;
         }
         return disResp;
     }
@@ -351,6 +397,32 @@ public class AuthEngine {
         session.setStatus(SessionStatus.FAILED);
         sessionRepo.save(session);
         return failed(session, message);
+    }
+
+    /**
+     * Terminal handling for a session whose target level is not permitted by the brand's risk
+     * policy: redirect to an agent when the policy says so, otherwise fail the session.
+     * Never retried automatically — risk signals do not change mid-call.
+     */
+    private AuthenticateResponse riskDenied(IvrSession session, BrandAuthConfig config,
+                                            RiskDecision decision) {
+        String reason = "Risk requirements not met for " + decision.getRequestedLevel()
+            + ": " + decision.describeUnmet();
+        log.info("AUTH [{}] brand={} caller={} {}", session.getSessionId(), session.getBrandId(),
+            session.getCallerId(), reason);
+
+        if (decision.getAction() == RiskUnmetAction.REDIRECT_TO_AGENT) {
+            LevelRule rule = ActivePathManager.levelRule(config, session);
+            int lockoutSeconds = rule != null && rule.getLockoutSeconds() > 0
+                ? rule.getLockoutSeconds() : 300;
+            Instant lockedUntil = Instant.now().plusSeconds(lockoutSeconds);
+            session.setStatus(SessionStatus.REDIRECT_TO_AGENT);
+            session.setLockedUntil(lockedUntil);
+            sessionRepo.save(session);
+            return redirectToAgent(session, lockedUntil,
+                reason + ". Redirecting to an agent.");
+        }
+        return failSession(session, reason + ". Authentication cannot proceed.");
     }
 
     private static boolean hasNoneRule(BrandAuthConfig config) {

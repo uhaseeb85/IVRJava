@@ -26,7 +26,7 @@ function stepTone(status: string, failed?: boolean): { row: string; badge: strin
 function ResponseSummary({ response }: { response: Record<string, unknown> }) {
   return (
     <div className="space-y-1.5">
-      {['status', 'currentLevel', 'targetLevel', 'nextRequiredToken', 'prompt', 'phase', 'matchedPartyId', 'remainingAttempts', 'acceptedTokens'].map(k => {
+      {['status', 'currentLevel', 'targetLevel', 'nextRequiredToken', 'prompt', 'phase', 'riskProfile', 'matchedPartyId', 'remainingAttempts', 'acceptedTokens'].map(k => {
         const v = response[k]
         if (v == null || v === '' || (Array.isArray(v) && v.length === 0)) return null
         return (
@@ -37,6 +37,15 @@ function ResponseSummary({ response }: { response: Record<string, unknown> }) {
               <div className="flex flex-wrap gap-1">
                 {(v as string[]).map(t => (
                   <span key={t} className="bg-slate-200 dark:bg-slate-600 text-slate-600 dark:text-slate-300 rounded px-1.5 py-0.5 text-[10px] font-mono">{t}</span>
+                ))}
+              </div>
+            ) : typeof v === 'object' ? (
+              // riskProfile is a flat factor → value map; show it as chips.
+              <div className="flex flex-wrap gap-1">
+                {Object.entries(v as Record<string, unknown>).map(([code, value]) => (
+                  <span key={code} className="bg-slate-200 dark:bg-slate-600 text-slate-600 dark:text-slate-300 rounded px-1.5 py-0.5 text-[10px] font-mono">
+                    {code}={String(value)}
+                  </span>
                 ))}
               </div>
             ) : (
