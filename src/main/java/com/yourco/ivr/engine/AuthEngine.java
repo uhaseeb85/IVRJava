@@ -192,7 +192,7 @@ public class AuthEngine {
                 + " in brand " + session.getBrandId());
         }
         if (active.path() == null) {
-            return failSession(session, "Authentication failed. All retry attempts exhausted.");
+            return failSession(session, "Authentication failed. No eligible authentication path is available.");
         }
 
         LevelRule rule = active.rule();

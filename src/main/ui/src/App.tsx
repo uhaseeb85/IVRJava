@@ -2,9 +2,10 @@ import { useState, useEffect } from 'react'
 import { cn } from './lib/utils'
 import {
   LayoutDashboard, Shield, History, ChevronLeft, ChevronRight, Zap,
-  PhoneOff, Activity, Moon, Sun, Truck,
+  PhoneOff, Activity, Moon, Sun, Truck, Route,
 } from 'lucide-react'
 import Dashboard from './pages/Dashboard'
+import PathSimulator from './pages/PathSimulator'
 import Brands from './pages/Brands'
 import BrandEditor from './pages/BrandEditor'
 import SessionLog from './pages/SessionLog'
@@ -12,11 +13,12 @@ import TransferPolicies from './pages/TransferPolicies'
 import ActiveSessions from './pages/ActiveSessions'
 import LookupServices from './pages/LookupServices'
 
-type Page = 'dashboard' | 'brands' | 'editor' | 'sessions' | 'transfers' | 'active-sessions' | 'lookup-services'
+type Page = 'path-simulator' | 'dashboard' | 'brands' | 'editor' | 'sessions' | 'transfers' | 'active-sessions' | 'lookup-services'
 interface Brand { brandId: string; levelRules?: Record<string, unknown> }
 
 const NAV = [
   { id: 'dashboard' as const, label: 'Dashboard', icon: LayoutDashboard },
+  { id: 'path-simulator' as const, label: 'Path Simulator', icon: Route },
   { id: 'brands' as const, label: 'Brands', icon: Shield },
   { id: 'sessions' as const, label: 'Session Log', icon: History },
   { id: 'active-sessions' as const, label: 'Active Sessions', icon: PhoneOff },
@@ -147,6 +149,7 @@ export default function App() {
         dark && 'dark'
       )}>
         {page === 'dashboard' && <Dashboard />}
+        {page === 'path-simulator' && <PathSimulator />}
         {page === 'brands' && (
           <Brands onEdit={(b) => { setEditingBrand(b); setPage('editor') }} />
         )}

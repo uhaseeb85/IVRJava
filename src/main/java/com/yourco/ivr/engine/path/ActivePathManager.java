@@ -10,6 +10,7 @@ import com.yourco.ivr.domain.config.BrandAuthConfig;
 import com.yourco.ivr.domain.config.LevelRule;
 import com.yourco.ivr.domain.config.TokenPath;
 import com.yourco.ivr.repository.SessionRepository;
+import com.yourco.ivr.risk.RiskSignals;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -41,9 +42,19 @@ public class ActivePathManager {
         LevelRule rule = config.getLevelRules() != null
             ? config.getLevelRules().get(session.getTargetLevel()) : null;
         int index = session.getActivePathIndexByLevel().getOrDefault(session.getTargetLevel(), 0);
-        TokenPath path = (rule != null && index < rule.getPaths().size())
-            ? rule.getPaths().get(index) : null;
-        return new ActivePath(rule, index, path);
+        return eligiblePath(session, config, rule, index);
+    }
+
+    private ActivePath eligiblePath(IvrSession session, BrandAuthConfig config, LevelRule rule, int start) {
+        if (rule != null && rule.getPaths() != null) {
+            for (int index = start; index < rule.getPaths().size(); index++) {
+                TokenPath path = rule.getPaths().get(index);
+                if (RiskSignals.eligible(config, path, session.getRiskSignals())) {
+                    return new ActivePath(rule, index, path);
+                }
+            }
+        }
+        return new ActivePath(rule, start, null);
     }
 
     public static LevelRule levelRule(BrandAuthConfig config, IvrSession session) {
@@ -60,11 +71,12 @@ public class ActivePathManager {
             return null;
         }
         Map<AuthLevel, Integer> pathIndexMap = session.getActivePathIndexByLevel();
-        int nextPathIdx = pathIndexMap.getOrDefault(session.getTargetLevel(), 0) + 1;
-        if (nextPathIdx >= rule.getPaths().size()) {
-            return null;
-        }
-        TokenPath newPath = rule.getPaths().get(nextPathIdx);
+        ActivePath current = resolveActivePath(session, config);
+        if (current.path() == null) return null;
+        ActivePath next = eligiblePath(session, config, rule, current.index() + 1);
+        if (next.path() == null) return null;
+        int nextPathIdx = next.index();
+        TokenPath newPath = next.path();
 
         List<TokenType> alreadyValid = new ArrayList<>();
         for (TokenType t : newPath.getRequiredTokens()) {
@@ -89,10 +101,9 @@ public class ActivePathManager {
                                                         LevelRule rule, int currentPathIdx,
                                                         BiFunction<IvrSession, BrandAuthConfig, AuthenticateResponse> evaluator) {
         Map<AuthLevel, Integer> pathIndexMap = session.getActivePathIndexByLevel();
-        int nextPathIdx = currentPathIdx + 1;
-
-        if (nextPathIdx < rule.getPaths().size()) {
-            pathIndexMap.put(session.getTargetLevel(), nextPathIdx);
+        ActivePath next = eligiblePath(session, config, rule, currentPathIdx + 1);
+        if (next.path() != null) {
+            pathIndexMap.put(session.getTargetLevel(), next.index());
             session.getAttemptCounts().clear();
             sessionRepo.save(session);
             return evaluator.apply(session, config);

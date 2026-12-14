@@ -90,7 +90,8 @@ public class AttemptCoordinator {
         TokenType requiredToken = slotResolver.findRequiredTokenForSlot(session, config, tokenType);
         int remaining = recordFailedAttempt(session, rule, requiredToken, procLog);
         if (remaining > 0) {
-            return repromptForSlot(session, rule, requiredToken, remaining, procLog);
+            TokenPath activePath = pathManager.resolveActivePath(session, config).path();
+            return repromptForSlot(session, activePath, requiredToken, remaining, procLog);
         }
         add(procLog, "WARN", "Retry limit exhausted for " + requiredToken + " slot");
         return null;
@@ -107,15 +108,11 @@ public class AttemptCoordinator {
         return maxRetries - attempts;
     }
 
-    private AuthenticateResponse repromptForSlot(IvrSession session, LevelRule rule,
+    private AuthenticateResponse repromptForSlot(IvrSession session, TokenPath activePath,
                                                  TokenType requiredToken, int remaining,
                                                  List<ProcessingEvent> procLog) {
         add(procLog, "WARN", remaining + " attempt" + (remaining == 1 ? "" : "s")
             + " remaining — still collecting " + requiredToken);
-
-        int activePathIdx = session.getActivePathIndexByLevel()
-            .getOrDefault(session.getTargetLevel(), 0);
-        TokenPath activePath = rule.getPaths().get(activePathIdx);
 
         List<TokenType> acceptedTokens = slotResolver.buildAcceptedTokens(session, activePath,
             requiredToken, requiredToken, t -> PreferenceFilter.isBlocked(session, t));

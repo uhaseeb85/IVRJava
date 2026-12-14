@@ -256,6 +256,48 @@ Tokens are filtered per the source system's transfer policy (see [`config/transf
 
 ---
 
+## Risk signals on authentication paths
+
+Open **Brands → Edit** to add a risk signal under **Risk signals**. Define a list of
+values such as Trust ID (`RED`, `GREEN`) or a number range such as SLX score
+(`-5` to `5`). Then add risk checks to the relevant authentication path. A path
+with checks requires all of them to pass. The engine tries eligible paths in
+their configured order. A path without checks stays eligible when a signal is
+missing, so it can serve as a fallback.
+
+The included `RISK_DEMO` brand reaches STANDARD with an account number and PIN
+when Trust ID is `GREEN` and SLX score is at least `3`. Its fallback also asks
+for an OTP. Both paths require their configured tokens.
+
+To try this in the local call simulator, bind the app to loopback and enable
+request risk signals.
+
+```powershell
+mvn spring-boot:run "-Dspring-boot.run.arguments=--server.address=127.0.0.1 --ivr.risk.request-signals-enabled=true"
+```
+
+Choose `RISK_DEMO` and enter the signal values before placing the test call. The
+request uses `"riskSignals": {"TRUST_ID": "GREEN", "SLX_SCORE": "3"}` at call start
+or transfer. The `ivr.risk.request-signals-enabled` property defaults to `false`.
+Enable it on an instance whose IVR endpoint is restricted to the trusted gateway.
+
+## Simulate all paths to an authentication level
+
+Open **Path Simulator**, choose a brand and target level, then select **Simulate
+all paths**. You get one synthetic case per configured path. Each case shows
+its risk checks, the token prompts in order and any accepted backup tokens.
+For a fallback, the simulator shows which earlier paths are skipped for risk
+and which have their first prompt fail until retries run out.
+
+By default each path gets its own example risk values. Select **Use the same
+risk values for every path** to compare the routes with a shared set of values.
+Leave the values blank to test missing signals. The simulator flags
+contradictory checks as well as paths blocked by the supplied values.
+
+Try **RISK_DEMO → STANDARD** for two paths or **BRAND_A → STANDARD** for a path
+with backup tokens. This starts after caller identification and uses synthetic
+token outcomes. Use Dashboard for a call that runs actual token validation.
+
 ## Configuration Reference
 
 ### Brand configs (JSON)

@@ -1,7 +1,8 @@
+import { RiskSignalDefinitions, PathRiskChecks, describeRiskCondition } from '../components/RiskSignals'
 import { useState, useEffect } from 'react'
 import { cn } from '../lib/utils'
 import { ArrowLeft, Save, Settings2, Terminal, GitBranch, Lock, Plus, Trash2 } from 'lucide-react'
-import { getBrand, saveBrand } from '../lib/api'
+import { getBrand, saveBrand, type RiskCondition, type RiskSignalDefinition } from '../lib/api'
 import { editorInputCls as inputCls } from '../lib/styles'
 import { LEVELS, TOKENS } from '../lib/ivrMeta'
 
@@ -12,6 +13,7 @@ interface AuthPath {
   description: string
   requiredTokens: TokenType[]
   backupTokens: Record<string, TokenType[]> | null
+  riskConditions?: RiskCondition[] | null
 }
 
 interface LevelRule {
@@ -24,6 +26,7 @@ interface BrandConfig {
   brandId: string
   _existing?: boolean
   identificationOnly?: boolean
+  riskSignals?: RiskSignalDefinition[] | null
   levelRules: Record<string, LevelRule>
 }
 
@@ -86,6 +89,9 @@ function FlowVisualizer({ levelRules }: { levelRules: Record<string, LevelRule> 
                   {pi === 0 ? 'Primary Path' : `Fallback Path ${pi}`}
                   {path.description && <span className="font-normal normal-case text-slate-400 ml-2">— {path.description}</span>}
                 </div>
+                {!!path.riskConditions?.length && <p className="text-xs font-medium text-slate-600 mb-3">
+                  {path.riskConditions.map(describeRiskCondition).join(' and ')}
+                </p>}
                 <div className="flex items-start flex-wrap gap-2">
                   {path.requiredTokens.length === 0 ? (
                     <span className="text-xs text-slate-400 italic">No tokens — add tokens in Rules</span>
@@ -137,7 +143,7 @@ interface LevelRuleCardLabels {
 }
 
 function LevelRuleCard({
-  level, rule, inputCls, tokenChip, labels,
+  level, rule, inputCls, tokenChip, labels, signals, setRiskChecks,
   onAddLevel, onRemoveLevel, setLevelField, addPath, removePath, setPathDesc, toggleToken, toggleBackup,
 }: {
   level: string
@@ -145,6 +151,8 @@ function LevelRuleCard({
   inputCls: string
   tokenChip: (active: boolean) => string
   labels: LevelRuleCardLabels
+  signals: RiskSignalDefinition[]
+  setRiskChecks: (level: string, pathIndex: number, conditions: RiskCondition[])=>void
   onAddLevel: (lvl: string) => void
   onRemoveLevel: (lvl: string) => void
   setLevelField: (lvl: string, field: 'maxRetriesPerToken' | 'lockoutSeconds', val: number) => void
@@ -249,6 +257,8 @@ function LevelRuleCard({
                     </div>
                   </div>
 
+                  <PathRiskChecks signals={signals} conditions={p.riskConditions ?? []}
+                    onChange={conditions=>setRiskChecks(level,pi,conditions)} />
                   {p.requiredTokens.map(req => (
                     <div key={req} className="border-t border-slate-100 pt-3">
                       <label className="block text-xs font-semibold text-slate-500 mb-2">
@@ -408,15 +418,45 @@ export default function BrandEditor({ brand, onBack }: { brand: { brandId: strin
     })
   }
 
+  const signals=cfg.riskSignals ?? []
+  const inUse=(code:string)=>Boolean(code) && Object.values(cfg.levelRules).some(rule=>
+    rule.paths.some(path=>path.riskConditions?.some(condition=>condition.signal===code)))
+
+  const setRiskChecks=(level:string,pathIndex:number,riskConditions:RiskCondition[])=>{
+    setCfg(current=>{
+      const rule=current.levelRules[level]
+      const paths=rule.paths.map((path,index)=>index===pathIndex?{...path,riskConditions}:path)
+      return {...current,levelRules:{...current.levelRules,[level]:{...rule,paths}}}
+    })
+  }
+
+  const editSignal=(index:number,patch:Partial<RiskSignalDefinition>)=>{
+    setCfg(current=>{
+      const old=current.riskSignals?.[index]
+      if (!old) return current
+      const riskSignals=current.riskSignals!.map((signal,i)=>i===index?{...signal,...patch}:signal)
+      if (patch.code===undefined || !old.code || patch.code===old.code) return {...current,riskSignals}
+      const levelRules=Object.fromEntries(Object.entries(current.levelRules).map(([level,rule])=>[
+        level,{...rule,paths:rule.paths.map(path=>({...path,riskConditions:path.riskConditions?.map(condition=>
+          condition.signal===old.code?{...condition,signal:patch.code as string}:condition
+        )}))},
+      ]))
+      return {...current,riskSignals,levelRules}
+    })
+  }
+
   const save = async () => {
     if (!cfg.brandId.trim()) { showToast('Brand ID is required', false); return }
     setSaving(true)
     try {
-      await saveBrand(cfg)
+      const riskSignals=signals.map(signal=>signal.type==='ENUM' ? {
+        code:signal.code.trim(),type:signal.type,allowedValues:signal.allowedValues?.map(value=>value.trim()).filter(Boolean),
+      } : {code:signal.code.trim(),type:signal.type,min:signal.min,max:signal.max})
+      await saveBrand({...cfg,riskSignals})
       setCfg(c => ({ ...c, _existing: true }))
       showToast(`Brand "${cfg.brandId}" saved`, true)
-    } catch {
-      showToast('Save failed — check the console for details', false)
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : 'Could not save the brand.', false)
     } finally {
       setSaving(false)
     }
@@ -540,6 +580,11 @@ export default function BrandEditor({ brand, onBack }: { brand: { brandId: strin
                 </label>
               </div>
 
+              <RiskSignalDefinitions signals={signals} inUse={inUse}
+                onAdd={()=>setCfg(c=>({...c,riskSignals:[...(c.riskSignals ?? []),{code:'',type:'ENUM'}]}))}
+                onEdit={editSignal}
+                onRemove={index=>setCfg(c=>({...c,riskSignals:c.riskSignals?.filter((_,i)=>i!==index)}))}/>
+
               {cfg.identificationOnly ? (
                 <>
                 <div className="bg-emerald-50 rounded-xl border border-emerald-200 p-4">
@@ -557,6 +602,8 @@ export default function BrandEditor({ brand, onBack }: { brand: { brandId: strin
                   rule={cfg.levelRules['NONE']}
                   inputCls={inputCls}
                   tokenChip={tokenChip}
+                  signals={signals}
+                  setRiskChecks={setRiskChecks}
                   labels={{
                     add: '+ Add Identity Tokens',
                     remove: 'Remove Rules',
@@ -583,6 +630,8 @@ export default function BrandEditor({ brand, onBack }: { brand: { brandId: strin
                   rule={cfg.levelRules[lvl]}
                   inputCls={inputCls}
                   tokenChip={tokenChip}
+                  signals={signals}
+                  setRiskChecks={setRiskChecks}
                   labels={{
                     add: '+ Add level',
                     remove: 'Remove',

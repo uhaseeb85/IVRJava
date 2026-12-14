@@ -36,6 +36,10 @@ public class AuthenticateController {
     @PostMapping
     public ResponseEntity<AuthenticateResponse> handle(@Valid @RequestBody AuthenticateRequest req) {
         RequestAction action = RequestActionDiscriminator.classify(req);
+        if ((action == SUBMIT_TOKEN || action == ESCALATE)
+                && req.getRiskSignals() != null && !req.getRiskSignals().isEmpty()) {
+            throw new IllegalArgumentException("Risk signals can only be supplied when a session starts.");
+        }
         switch (action) {
             case START:
                 return ResponseEntity.ok(authenticateService.start(toStartRequest(req)));

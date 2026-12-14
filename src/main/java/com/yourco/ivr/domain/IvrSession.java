@@ -80,6 +80,9 @@ public class IvrSession {
     /** Caller preferences loaded once the party is resolved; may restrict which tokens are offered. */
     private CustomerPreference customerPreferences;
 
+    /** Validated platform input captured at session creation. */
+    private Map<String, String> riskSignals;
+
     /** Number of disambiguation rounds already attempted; bounded by the engine's fixed {@code MAX_DISAMBIGUATION_TOKENS}. */
     private int disambiguationAttemptCount;
 
@@ -111,5 +114,6 @@ public class IvrSession {
         this.attemptCounts = new EnumMap<>(TokenType.class);
         this.activePathIndexByLevel = new EnumMap<>(AuthLevel.class);
         this.candidateParties = new ArrayList<>();
+        this.riskSignals = Collections.emptyMap();
     }
 }

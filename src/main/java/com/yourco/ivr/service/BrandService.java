@@ -2,6 +2,7 @@ package com.yourco.ivr.service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.ivr.domain.AuthLevel;
+import com.yourco.ivr.risk.RiskSignals;
 import com.yourco.ivr.domain.TokenType;
 import com.yourco.ivr.validator.ValidationResult;
 import com.yourco.ivr.domain.config.BrandAuthConfig;
@@ -201,7 +202,7 @@ public class BrandService {
                 return detCheck;
             }
         }
-        return ValidationResult.ok();
+        return RiskSignals.validate(config);
     }
 
     /** Atomically reloads the registry from the config directory (no missing-brand window). */

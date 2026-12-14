@@ -18,6 +18,8 @@ import com.yourco.ivr.preference.CustomerPreferenceProvider;
 import com.yourco.ivr.registry.BrandRulesRegistry;
 import com.yourco.ivr.registry.TransferPoliciesRegistry;
 import com.yourco.ivr.repository.SessionRepository;
+import com.yourco.ivr.risk.RiskSignals;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -58,13 +60,15 @@ public class AuthenticateService {
     private final CustomerPreferenceProvider preferenceProvider;
     private final DisambiguationEngine disambiguationEngine;
     private final LevelDeterminationEngine levelDeterminationEngine;
+    private final boolean requestRiskSignalsEnabled;
     public AuthenticateService(AuthEngine engine, SessionRepository sessionRepo,
                                BrandRulesRegistry rulesRegistry,
                                TransferPoliciesRegistry transferRegistry,
                                PartyLookupProvider partyLookup,
                                CustomerPreferenceProvider preferenceProvider,
                                DisambiguationEngine disambiguationEngine,
-                               LevelDeterminationEngine levelDeterminationEngine) {
+                               LevelDeterminationEngine levelDeterminationEngine,
+                               @Value("${ivr.risk.request-signals-enabled:false}") boolean requestRiskSignalsEnabled) {
         this.engine = engine;
         this.sessionRepo = sessionRepo;
         this.rulesRegistry = rulesRegistry;
@@ -73,6 +77,7 @@ public class AuthenticateService {
         this.preferenceProvider = preferenceProvider;
         this.disambiguationEngine = disambiguationEngine;
         this.levelDeterminationEngine = levelDeterminationEngine;
+        this.requestRiskSignalsEnabled = requestRiskSignalsEnabled;
     }
 
     /**
@@ -107,6 +112,7 @@ public class AuthenticateService {
         IvrSession session = new IvrSession();
         session.setSessionId(UUID.randomUUID().toString());
         session.setBrandId(req.getBrandId());
+        session.setRiskSignals(acceptedRiskSignals(config, req.getRiskSignals()));
         session.setCallerId(req.getCallerId());
         session.setCurrentLevel(AuthLevel.NONE);
         session.setTargetLevel(req.getTargetLevel() != null ? req.getTargetLevel() : AuthLevel.NONE);
@@ -296,6 +302,7 @@ public class AuthenticateService {
         IvrSession session = new IvrSession();
         session.setSessionId(UUID.randomUUID().toString());
         session.setBrandId(req.getBrandId());
+        session.setRiskSignals(acceptedRiskSignals(config, req.getRiskSignals()));
         session.setCallerId(req.getCallerId());
         session.setCurrentLevel(transferredLevel);
         session.setTargetLevel(req.getTargetLevel());
@@ -306,6 +313,13 @@ public class AuthenticateService {
 
         // 6. Hand off to engine to populate tokens and evaluate
         return engine.transferSession(session, config, honoredTokens);
+    }
+
+    private Map<String, String> acceptedRiskSignals(BrandAuthConfig config, Map<String, String> supplied) {
+        if (supplied != null && !supplied.isEmpty() && !requestRiskSignalsEnabled) {
+            throw new IllegalArgumentException("Request risk signals are disabled for this instance.");
+        }
+        return RiskSignals.validateInput(config, supplied);
     }
 
     /** Submits a token value for validation; delegates entirely to {@link AuthEngine#submitToken}. */

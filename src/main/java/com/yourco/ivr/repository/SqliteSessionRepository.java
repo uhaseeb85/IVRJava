@@ -92,10 +92,10 @@ public class SqliteSessionRepository implements SessionRepository {
         String sql = "INSERT INTO ivr_session " +
             "(session_id, brand_id, caller_id, current_level, target_level, status, " +
             "phase, collected_tokens, validated_tokens, attempt_counts, active_path_index, " +
-            "candidate_parties, matched_party, customer_preferences, " +
+            "candidate_parties, matched_party, customer_preferences, risk_signals, " +
             "disambiguation_attempt, version, transferred_from, locked_until, created_at, " +
             "last_activity_at) " +
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
         // Column order: session_id, <shared payload>, created_at, last_activity_at
         List<Object> params = new ArrayList<>();
@@ -115,7 +115,7 @@ public class SqliteSessionRepository implements SessionRepository {
             "brand_id = ?, caller_id = ?, current_level = ?, target_level = ?, status = ?, " +
             "phase = ?, collected_tokens = ?, validated_tokens = ?, attempt_counts = ?, " +
             "active_path_index = ?, candidate_parties = ?, " +
-            "matched_party = ?, customer_preferences = ?, disambiguation_attempt = ?, " +
+            "matched_party = ?, customer_preferences = ?, risk_signals = ?, disambiguation_attempt = ?, " +
             "version = ?, transferred_from = ?, locked_until = ?, last_activity_at = ? " +
             "WHERE session_id = ? AND version = ?";
 
@@ -151,6 +151,7 @@ public class SqliteSessionRepository implements SessionRepository {
         params.add(toJson(session.getCandidateParties()));
         params.add(toJson(session.getMatchedParty()));
         params.add(toJson(session.getCustomerPreferences()));
+        params.add(toJson(session.getRiskSignals()));
         params.add(session.getDisambiguationAttemptCount());
         params.add(version);
         params.add(session.getTransferredFrom());
@@ -262,6 +263,8 @@ public class SqliteSessionRepository implements SessionRepository {
         s.setCandidateParties(fromJsonPartyList(rs.getString("candidate_parties")));
         s.setMatchedParty(fromJsonSingle(rs.getString("matched_party"), Party.class));
         s.setCustomerPreferences(fromJsonSingle(rs.getString("customer_preferences"), CustomerPreference.class));
+        JavaType riskSignalsType = mapper.getTypeFactory().constructMapType(Map.class, String.class, String.class);
+        s.setRiskSignals(readJson(rs.getString("risk_signals"), riskSignalsType, java.util.Collections::emptyMap));
         s.setDisambiguationAttemptCount(rs.getInt("disambiguation_attempt"));
         s.setVersion(rs.getInt("version"));
         s.setTransferredFrom(rs.getString("transferred_from"));

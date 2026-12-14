@@ -80,6 +80,13 @@ export default function Dashboard() {
       brandId: form.brandId,
       callerId: form.callerId || SAMPLE_CALLERS[0].ani,
     }
+    const riskSignals = Object.fromEntries((selectedBrand?.riskSignals ?? [])
+      .map(signal=>[signal.code,form['risk:'+signal.code]])
+      .filter(([,value])=>Boolean(value)))
+    if (Object.keys(riskSignals).length) payload.riskSignals=riskSignals
+    if (!idOnly && !selectedBrand?.levelDetermination) {
+      payload.targetLevel=form.targetLevel || brandLevels[0]
+    }
     if (form.transfer === 'yes') {
       payload.sourceSystemId = 'LEGACY_IVR'
       payload.currentLevel = 'NONE'

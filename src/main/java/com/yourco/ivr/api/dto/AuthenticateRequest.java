@@ -40,4 +40,6 @@ public class AuthenticateRequest {
 
     @Schema(description = "Optional pre-collected tokens submitted at session start")
     private Map<TokenType, String> initialTokens;
+    @Schema(description = "Optional risk context supplied by the trusted IVR platform at call start or transfer")
+    private Map<String, String> riskSignals;
 }

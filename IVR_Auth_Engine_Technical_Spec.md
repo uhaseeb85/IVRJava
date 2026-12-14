@@ -1987,3 +1987,49 @@ Customer asked only for allowed tokens
 > - Never log raw token values (PINs, OTPs, SSN digits). Log only `tokenType` and validation outcome.
 > - Raw token values are never persisted to the database — `collected_tokens` column is always stored as `null`. Values exist in memory only for the duration of a single request.
 > - Use HTTPS in production; token values are submitted via the API.
+
+## Risk signals and path eligibility
+
+`BrandAuthConfig.riskSignals` lists brand-specific input definitions. A definition
+has an uppercase `code` and a `type`. `ENUM` accepts only values in
+`allowedValues`. `NUMBER` defines an inclusive `min` and `max`. Each
+`TokenPath.riskConditions` entry references a configured signal using `signal`,
+`operator` and `value`. Supported operators are `EQUALS` for both types and
+`AT_LEAST` and `AT_MOST` for numeric signals.
+
+`BrandService.validate` checks definitions and path predicates during save and
+load. `AuthenticateService` validates the `riskSignals` map against the brand and
+captures it when the session starts or transfers. Values remain stable for the
+session. The SQLite `risk_signals` column stores those values separately from
+caller tokens. Older rows load an empty map. A token or escalation request with
+a new risk context returns HTTP 400. Public session responses and logs exclude
+signal values.
+
+`ActivePathManager` skips a path if any condition is missing or fails. It starts
+at the current position for the requested level and uses the first eligible path.
+Retry exhaustion starts the fallback search after the path actually offered. If
+no path qualifies, the requested authentication fails or follows the existing
+retry-exhaustion handling. An empty condition list keeps the path eligible.
+
+`ivr.risk.request-signals-enabled` defaults to `false`. An enabled instance must
+receive signal values only from the trusted IVR gateway. For local simulation,
+bind to loopback when enabling the property.
+
+## Authentication path simulation
+
+`POST /api/brands/{brandId}/path-simulation` accepts `targetLevel` and an optional
+`riskSignals` map. Omit the map to generate one valid example per path. Supply
+`{}` to test missing signals. This endpoint runs independent synthetic cases
+after party resolution, targeting the selected level explicitly. It leaves the
+saved configuration and caller sessions intact.
+
+`PathSimulator` reuses `RiskSignals.matches` and `TokenSlotResolver` for
+condition evaluation, token order and accepted alternatives. Its generated
+example takes a value from the configured numeric thresholds or enum equality.
+When no value can satisfy every condition on a path, that path is marked as
+conflicting. For a reachable fallback, each preceding eligible path exhausts
+retries at its first prompt. Earlier paths with unmet checks are skipped. The
+target path simulates successful submissions of its offered tokens and lists
+the accepted backup choices. The simulator represents one route per configured
+path, with caller preferences, transfer context and real token validation
+handled by the existing call flow.

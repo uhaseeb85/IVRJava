@@ -8,6 +8,7 @@ import lombok.Data;
 import javax.validation.constraints.NotBlank;
 import javax.validation.constraints.NotNull;
 import java.util.List;
+import java.util.Map;
 
 @Data
 @Schema(description = "Request to transfer a caller from an external system with pre-validated tokens")
@@ -33,4 +34,6 @@ public class CallTransferRequest {
 
     @Schema(description = "Token types already validated in the source system (no values needed)")
     private List<TokenType> validatedTokens;
+    @Schema(description = "Optional risk context supplied by the trusted IVR platform at call start or transfer")
+    private Map<String, String> riskSignals;
 }

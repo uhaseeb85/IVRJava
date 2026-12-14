@@ -1,3 +1,4 @@
+import { RiskValueFields } from '../RiskSignals'
 import type { Dispatch, SetStateAction } from 'react'
 import {
   Phone, PhoneCall, ShieldCheck, Sparkles, ChevronDown, ChevronUp, Loader2,
@@ -7,11 +8,6 @@ import { inputCls } from '../../lib/styles'
 import { SAMPLE_CALLERS, levelsForBrand } from '../../lib/ivrMeta'
 import type { BrandSummary } from '../../lib/api'
 
-// Stage 1 — "Who's calling?": brand picker, caller number, and the advanced
-// transfer toggle. The required auth level is NOT chosen here — the backend
-// derives it from the brand's levelDetermination rules + call conditions,
-// just like a real IVR flow. The only level picker left is for the legacy
-// transfer simulation, which still requires a caller-supplied target level.
 export default function CallSetupCard({
   brands, form, setForm, idOnly, brandLevels, canPlaceCall, loading,
   showAdvanced, setShowAdvanced, onPlaceCall,
@@ -27,6 +23,7 @@ export default function CallSetupCard({
   setShowAdvanced: Dispatch<SetStateAction<boolean>>
   onPlaceCall: () => void
 }) {
+  const selectedBrand = brands.find(brand=>brand.brandId===form.brandId)
   return (
     <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm p-6 space-y-6">
       <div className="flex items-center gap-3">
@@ -52,7 +49,10 @@ export default function CallSetupCard({
               return (
                 <button
                   key={b.brandId}
-                  onClick={() => setForm(f => ({ ...f, brandId: b.brandId }))}
+                  onClick={() => setForm(f => f.brandId === b.brandId ? f : Object.fromEntries([
+                    ...Object.entries(f).filter(([key])=>!key.startsWith('risk:') && key!=='targetLevel' && key!=='transferLevel'),
+                    ['brandId',b.brandId],
+                  ]))}
                   className={cn(
                     'text-left rounded-xl border p-3 transition-all',
                     selected
@@ -86,6 +86,14 @@ export default function CallSetupCard({
             This brand just identifies the caller — no auth level is granted. The call ends once a single party is resolved (access level stays NONE).
           </p>
         </div>
+      ) : !selectedBrand?.levelDetermination ? (
+        <label className="block space-y-1.5 text-sm font-semibold text-slate-700 dark:text-slate-300">
+          Target authentication level
+          <select className={inputCls} value={form.targetLevel || brandLevels[0] || ''}
+            onChange={event=>setForm(current=>({...current,targetLevel:event.target.value}))}>
+            {brandLevels.map(level=><option key={level} value={level}>{level}</option>)}
+          </select>
+        </label>
       ) : (
         <div className="rounded-xl border border-indigo-100 dark:border-indigo-900/40 bg-indigo-50/50 dark:bg-indigo-900/20 p-3 flex items-start gap-3">
           <Sparkles size={16} className="text-indigo-500 dark:text-indigo-400 shrink-0 mt-0.5" />
@@ -123,6 +131,16 @@ export default function CallSetupCard({
             ))}
           </div>
         </div>
+      )}
+
+      {!!selectedBrand?.riskSignals?.length && (
+        <fieldset className="border-t border-slate-200 dark:border-slate-700 pt-3">
+          <legend className="text-sm font-semibold text-slate-800 dark:text-slate-200">Risk signals</legend>
+          <p className="text-xs text-slate-500 dark:text-slate-400 mb-3">Set the inputs for this test call. Leave a value blank to simulate a missing signal.</p>
+          <RiskValueFields signals={selectedBrand.riskSignals}
+            getValue={code=>form['risk:'+code] || ''}
+            onChange={(code,value)=>setForm(current=>({...current,['risk:'+code]:value}))}/>
+        </fieldset>
       )}
 
       {/* Advanced: transfer */}

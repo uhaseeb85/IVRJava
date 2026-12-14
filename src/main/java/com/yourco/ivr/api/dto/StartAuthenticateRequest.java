@@ -24,4 +24,6 @@ public class StartAuthenticateRequest {
 
     @Schema(description = "Optional pre-collected token values submitted at session start (e.g. caller already entered account number before session began)")
     private Map<TokenType, String> initialTokens;
+    @Schema(description = "Optional risk context supplied by the trusted IVR platform at call start or transfer")
+    private Map<String, String> riskSignals;
 }

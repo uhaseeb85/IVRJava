@@ -3,6 +3,7 @@ package com.yourco.ivr.domain.config;
 import com.yourco.ivr.domain.AuthLevel;
 import lombok.Data;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -29,6 +30,8 @@ import java.util.Map;
 public class BrandAuthConfig {
     /** Unique brand identifier; must match the JSON filename (lowercased). */
     private String brandId;
+
+    private List<RiskSignalDefinition> riskSignals;
 
     /**
      * Authentication rules keyed by target level. Required for authentication brands;

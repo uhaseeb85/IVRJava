@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS ivr_session (
     candidate_parties       TEXT,
     matched_party           TEXT,
     customer_preferences    TEXT,
+    risk_signals            TEXT,
     disambiguation_attempt  INTEGER DEFAULT 0,
     version                 INTEGER NOT NULL DEFAULT 0,
     transferred_from        TEXT,

@@ -21,4 +21,7 @@ public class TokenPath {
      * in place of the originally required one.
      */
     private Map<TokenType, List<TokenType>> backupTokens;
+
+    /** All configured checks must pass. An empty list leaves this path eligible. */
+    private List<RiskCondition> riskConditions;
 }

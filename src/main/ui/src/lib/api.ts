@@ -1,9 +1,25 @@
 // Thin fetch wrappers for the REST API, shared by all UI pages.
 
+export interface RiskSignalDefinition {
+  code: string
+  type: 'ENUM' | 'NUMBER'
+  allowedValues?: string[] | null
+  min?: number | null
+  max?: number | null
+}
+
+export interface RiskCondition {
+  signal: string
+  operator: 'EQUALS' | 'AT_LEAST' | 'AT_MOST'
+  value: string
+}
+
 export interface BrandSummary {
   brandId: string
   levelRules?: Record<string, unknown>
   identificationOnly?: boolean
+  riskSignals?: RiskSignalDefinition[] | null
+  levelDetermination?: { defaultLevel: string } | null
 }
 
 export interface TransferPolicy {
@@ -40,6 +56,37 @@ export function getBrand<T>(id: string): Promise<T> {
   })
 }
 
+export interface PathSimulation {
+  brandId: string
+  targetLevel: string
+  paths: {
+    pathNumber: number
+    description?: string | null
+    outcome: 'REACHES_TARGET' | 'BLOCKED_BY_RISK' | 'CONFLICTING_CHECKS'
+    riskSignals: Record<string, string>
+    checks: { condition: RiskCondition; actual?: string | null; matched: boolean }[]
+    earlierPaths: { pathNumber: number; description?: string | null; failedPrompt?: string | null; failedAttempts: number }[]
+    prompts: { token: string; alternatives: string[]; maxAttempts: number }[]
+  }[]
+}
+
+export async function simulatePaths(
+  brand: string,
+  targetLevel: string,
+  riskSignals?: Record<string, string>,
+): Promise<PathSimulation> {
+  const response = await fetch('/api/brands/' + encodeURIComponent(brand) + '/path-simulation', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ targetLevel, riskSignals }),
+  })
+  if (!response.ok) {
+    const error=await response.json().catch(()=>null)
+    throw new Error(error?.message || 'Could not simulate the paths.')
+  }
+  return response.json()
+}
+
 // `_existing` is a frontend-only marker controlling POST (create) vs PUT (update);
 // the backend ignores it.
 export function saveBrand<T extends { brandId: string; _existing?: boolean }>(cfg: T): Promise<unknown> {
@@ -48,7 +95,13 @@ export function saveBrand<T extends { brandId: string; _existing?: boolean }>(cf
     method: isNew ? 'POST' : 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(cfg),
-  }).then(r => { if (!r.ok) throw new Error('Save failed'); return r.json() })
+  }).then(async response => {
+    if (!response.ok) {
+      const error = await response.json().catch(() => null)
+      throw new Error(error?.message || 'Could not save the brand.')
+    }
+    return response.json()
+  })
 }
 
 export function deleteBrand(id: string): Promise<Response> {

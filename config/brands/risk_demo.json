@@ -1,0 +1,30 @@
+{
+  "brandId": "RISK_DEMO",
+  "riskSignals": [
+    { "code": "TRUST_ID", "type": "ENUM", "allowedValues": ["RED", "GREEN"] },
+    { "code": "SLX_SCORE", "type": "NUMBER", "min": -5, "max": 5 }
+  ],
+  "levelDetermination": { "defaultLevel": "STANDARD", "rules": [] },
+  "levelRules": {
+    "STANDARD": {
+      "maxRetriesPerToken": 3,
+      "lockoutSeconds": 30,
+      "paths": [
+        {
+          "pathIndex": 0,
+          "description": "Account number and PIN for trusted callers",
+          "requiredTokens": ["ACCOUNT_NUMBER", "PIN"],
+          "riskConditions": [
+            { "signal": "TRUST_ID", "operator": "EQUALS", "value": "GREEN" },
+            { "signal": "SLX_SCORE", "operator": "AT_LEAST", "value": "3" }
+          ]
+        },
+        {
+          "pathIndex": 1,
+          "description": "Additional OTP verification",
+          "requiredTokens": ["ACCOUNT_NUMBER", "PIN", "OTP"]
+        }
+      ]
+    }
+  }
+}
