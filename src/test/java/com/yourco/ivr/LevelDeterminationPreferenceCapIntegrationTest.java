@@ -1,4 +1,7 @@
 package com.yourco.ivr;
+import com.yourco.ivr.service.BrandService;
+import com.yourco.ivr.policy.PolicyScenario;
+import com.yourco.ivr.policy.PolicyScenarioRunner;
 
 import com.yourco.ivr.api.dto.AuthenticateRequest;
 import com.yourco.ivr.api.dto.AuthenticateResponse;
@@ -29,6 +32,9 @@ class LevelDeterminationPreferenceCapIntegrationTest {
     @Autowired
     private TestRestTemplate rest;
 
+    @Autowired private PolicyScenarioRunner runner;
+    @Autowired private BrandService brands;
+
     @MockBean
     private CustomerPreferenceProvider preferenceProvider;
 
@@ -49,6 +55,12 @@ class LevelDeterminationPreferenceCapIntegrationTest {
         AuthenticateResponse body = resp.getBody();
         assertThat(body).isNotNull();
         assertThat(body.getTargetLevel()).isEqualTo(AuthLevel.BASIC);
+        PolicyScenario scenario = new PolicyScenario();
+        scenario.setPreferences(prefs);
+        PolicyScenario.Outcome preview =
+            runner.run(brands.get("DEMO_BRAND"), scenario).getActual();
+        assertThat(preview.getSelectedLevel()).isEqualTo(AuthLevel.STANDARD);
+        assertThat(preview.getEffectiveTarget()).isEqualTo(body.getTargetLevel());
         assertThat(body.getProcessingLog()).anyMatch(e ->
             e.getMessage().contains("Level determined: BASIC") && e.getMessage().contains("capped by customer preference"));
     }

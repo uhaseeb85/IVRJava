@@ -2,6 +2,7 @@ package com.yourco.ivr.api;
 
 import com.yourco.ivr.api.dto.ErrorResponse;
 import com.yourco.ivr.exception.BrandConfigException;
+import com.yourco.ivr.exception.RiskRequirementException;
 import com.yourco.ivr.exception.SessionConflictException;
 import com.yourco.ivr.exception.SessionLockedException;
 import com.yourco.ivr.exception.SessionNotFoundException;
@@ -34,7 +35,8 @@ import java.util.stream.Collectors;
  *             {@link com.yourco.ivr.exception.UnsupportedTokenTypeException},
  *             {@link com.yourco.ivr.exception.UnknownLookupServiceException},
  *             {@link IllegalArgumentException}, validation errors</li>
- *   <li>403 — {@link com.yourco.ivr.exception.TransferNotAllowedException}</li>
+ *   <li>403 — {@link com.yourco.ivr.exception.TransferNotAllowedException},
+ *             {@link com.yourco.ivr.exception.RiskRequirementException}</li>
  *   <li>404 — {@link com.yourco.ivr.exception.SessionNotFoundException}</li>
  *   <li>409 — {@link com.yourco.ivr.exception.SessionConflictException}</li>
  *   <li>423 — {@link com.yourco.ivr.exception.SessionLockedException} (HTTP Locked)</li>
@@ -82,9 +84,29 @@ public class IvrExceptionHandler {
         return error(403, "TRANSFER_NOT_ALLOWED", e.getMessage());
     }
 
+    @ExceptionHandler(RiskRequirementException.class)
+    public ResponseEntity<ErrorResponse> handleRiskRequirement(RiskRequirementException e) {
+        return error(403, "RISK_REQUIREMENT_NOT_MET", e.getMessage());
+    }
+
     @ExceptionHandler(UnknownCallerException.class)
     public ResponseEntity<ErrorResponse> handleUnknownCaller(UnknownCallerException e) {
         return error(400, "UNKNOWN_CALLER", e.getMessage());
+    }
+
+    @ExceptionHandler(com.yourco.ivr.policy.PolicyWorkspaceService.Conflict.class)
+    public ResponseEntity<ErrorResponse> handlePolicyConflict(RuntimeException e) {
+        return error(409, "POLICY_CONFLICT", e.getMessage());
+    }
+
+    @ExceptionHandler(org.springframework.http.converter.HttpMessageNotReadableException.class)
+    public ResponseEntity<ErrorResponse> handleUnreadableRequest() {
+        return error(400, "INVALID_REQUEST", "Check the request fields and allowed values.");
+    }
+
+    @ExceptionHandler(com.yourco.ivr.studio.Member.Denied.class)
+    public ResponseEntity<ErrorResponse> forbidden() {
+        return error(403, "FORBIDDEN", "Your account cannot perform this action.");
     }
 
     @ExceptionHandler(IllegalArgumentException.class)

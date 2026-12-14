@@ -22,6 +22,7 @@ public final class AuthenticateRequestMapper {
         transfer.setCurrentLevel(req.getCurrentLevel());
         transfer.setTargetLevel(req.getTargetLevel());
         transfer.setValidatedTokens(req.getValidatedTokens());
+        transfer.setRiskSignals(req.getRiskSignals());
         return transfer;
     }
 
@@ -35,6 +36,7 @@ public final class AuthenticateRequestMapper {
         start.setCallerId(req.getCallerId());
         start.setTargetLevel(req.getTargetLevel());
         start.setInitialTokens(req.getInitialTokens());
+        start.setRiskSignals(req.getRiskSignals());
         return start;
     }
 }

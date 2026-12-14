@@ -32,6 +32,10 @@ public class IvrSession {
     /** Brand this session belongs to; keys into {@link com.yourco.ivr.registry.BrandRulesRegistry}. */
     private String brandId;
 
+    /** Immutable for the life of this call, including across a policy publication. */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    private com.yourco.ivr.domain.config.BrandAuthConfig policySnapshot;
+
     /** Caller ANI (Automatic Number Identification) used for party lookup. */
     private String callerId;
 
@@ -80,6 +84,15 @@ public class IvrSession {
     /** Caller preferences loaded once the party is resolved; may restrict which tokens are offered. */
     private CustomerPreference customerPreferences;
 
+    /**
+     * Resolved risk signals for this call (trust ID, SLX score, ANI match, brand factors),
+     * captured once when the party is resolved and persisted with the session. Drives level
+     * gating, risk waivers, and level-determination rules.
+     *
+     * @see com.yourco.ivr.risk.RiskProfileService
+     */
+    private RiskProfile riskProfile;
+
     /** Number of disambiguation rounds already attempted; bounded by the engine's fixed {@code MAX_DISAMBIGUATION_TOKENS}. */
     private int disambiguationAttemptCount;
 
@@ -111,5 +124,6 @@ public class IvrSession {
         this.attemptCounts = new EnumMap<>(TokenType.class);
         this.activePathIndexByLevel = new EnumMap<>(AuthLevel.class);
         this.candidateParties = new ArrayList<>();
+        this.riskProfile = new RiskProfile();
     }
 }

@@ -1,0 +1,16 @@
+[
+  {
+    "member": "reviewer",
+    "request": {"brand":"EXAMPLE","status":"SUBMITTED","owner":"author@example.test"},
+    "actions": ["COMMENT","ASSIGN","CLAIM","RETURN","REJECT"],
+    "nextRole": "DEVELOPER",
+    "group": "available"
+  },
+  {
+    "member": "reviewer",
+    "request": {"brand":"EXAMPLE","status":"VALIDATION","owner":"author@example.test","editor":"reviewer@example.test","business":"author@example.test"},
+    "actions": ["COMMENT","ASSIGN","REVISE"],
+    "nextRole": "INDEPENDENT_APPROVER",
+    "group": "waiting"
+  }
+]

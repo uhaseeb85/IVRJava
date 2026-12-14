@@ -45,7 +45,6 @@ class LevelDeterminationIntegrationTest {
      */
     private void registerLegacyBrand() {
         TokenPath path = new TokenPath();
-        path.setPathIndex(0);
         path.setRequiredTokens(Collections.singletonList(TokenType.ACCOUNT_NUMBER));
         LevelRule rule = new LevelRule();
         rule.setPaths(Collections.singletonList(path));

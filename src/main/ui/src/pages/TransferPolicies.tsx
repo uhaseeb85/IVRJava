@@ -3,14 +3,14 @@ import { Truck, Plus, Save, Trash2, AlertCircle } from 'lucide-react'
 import { cn } from '../lib/utils'
 import { getTransferPolicies, saveTransferPolicies, type TransferPolicy } from '../lib/api'
 import EmptyState from '../components/EmptyState'
-import { LEVEL_ORDER as LEVELS, TOKENS } from '../lib/ivrMeta'
+import { LEVEL_ORDER as LEVELS, TOKENS, tokenLabel } from '../lib/ivrMeta'
 
 function emptyPolicy(): TransferPolicy {
   return { sourceSystemId: '', honoredTokens: ['ACCOUNT_NUMBER'], maxHonoredLevel: 'BASIC', enabled: true }
 }
 
 function PolicyCard({
-  policy, index, onChange, onRemove,
+  policy, onChange, onRemove,
 }: {
   policy: TransferPolicy; index: number; onChange: (p: TransferPolicy) => void; onRemove: () => void
 }) {
@@ -74,7 +74,7 @@ function PolicyCard({
           {TOKENS.map(t => {
             const active = policy.honoredTokens.includes(t)
             return (
-              <span
+              <button type="button" aria-pressed={active}
                 key={t}
                 onClick={() => toggleToken(t)}
                 className={cn(
@@ -84,8 +84,8 @@ function PolicyCard({
                     : 'bg-white dark:bg-slate-700 text-slate-500 dark:text-slate-400 border-slate-200 dark:border-slate-600 hover:border-indigo-300 hover:text-indigo-600'
                 )}
               >
-                {t}
-              </span>
+                {tokenLabel(t)}
+              </button>
             )
           })}
         </div>

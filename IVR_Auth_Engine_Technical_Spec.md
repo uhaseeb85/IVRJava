@@ -20,6 +20,7 @@
 12. [Package Structure](#12-package-structure)
 13. [Party Disambiguation](#13-party-disambiguation)
 14. [Customer Preferences](#14-customer-preferences)
+15. [Risk Factors & Risk-Adaptive Authentication](#15-risk-factors--risk-adaptive-authentication)
 
 ---
 
@@ -33,6 +34,7 @@ This document specifies the design and implementation of a multi-brand IVR Token
 - **Shared token validators** — a global registry of validators (OTP, PIN, account number, voice, etc.) any brand can reference
 - **Backend verification** — a staged pipeline (format gate → optional party-field check for identification-only brands → optional backend lookup) verifies tokens against systems of record via pluggable `TokenLookupService`
 - **Progressive authentication** — a session starts at `NONE`, reaches targeted levels step by step, and can escalate further without restarting
+- **Risk-adaptive authentication** — brands can gate each auth level on risk signals (trust ID, SLX score, ANI match, or brand-declared factors), waive tokens when risk conditions hold, and cap or redirect risky callers
 - **Identification-only mode** — brands that only need to identify the caller (no auth tokens) can set `identificationOnly: true`
 - **Declarative rules** — all brand behaviour is driven by JSON config; no logic changes require code deployments
 - **Call transfer support** — external IVR systems can transfer callers mid-authentication with pre-validated tokens; per-source policies control which tokens and auth levels are honored
@@ -96,6 +98,7 @@ public class BrandAuthConfig {
     private Map<AuthLevel, LevelRule> levelRules;     // one rule per level (not required when identificationOnly)
     private boolean identificationOnly;               // when true: identify-and-stop, access level stays NONE
     private LevelDeterminationConfig levelDetermination; // optional: derive target level from call conditions
+    private RiskPolicyConfig risk;                    // optional: unmet-requirement action + brand-declared factors
 }
 // Disambiguation is always-on and not configurable — see DisambiguationEngine (fixed 3-round
 // limit + EXCLUDE_INACTIVE / PREFER_PRIMARY_ANI rule chain). No per-brand config.
@@ -113,6 +116,7 @@ public class LevelSelectionRule {
     private String description;               // human label, surfaced in the processing log
     private AuthLevel level;                  // level selected when all conditions pass
     private List<LevelCondition> conditions;  // all must pass; empty = always match
+    private List<RiskCondition> riskConditions; // optional: ANDed with conditions (see §15)
 }
 
 // LevelCondition.java + LevelConditionType.java
@@ -126,10 +130,11 @@ public class LevelCondition {
 // LevelRule.java
 @Data
 public class LevelRule {
-    private List<TokenPath> paths;              // [0]=primary, [1..n]=fallbacks
+    private List<TokenPath> paths;              // ordered routes: [0]=primary, [1..n]=alternatives
     private int maxRetriesPerToken;             // default retries per required-token slot
     private Map<TokenType, Integer> tokenRetryLimits;  // per-token retry overrides
     private int lockoutSeconds;                 // 0 = no lockout
+    private RiskConditionGroup riskRequirements; // group that must hold for this level
 
     public int getMaxRetriesFor(TokenType tokenType) {
         if (tokenRetryLimits != null && tokenRetryLimits.containsKey(tokenType)) {
@@ -142,16 +147,33 @@ public class LevelRule {
 // TokenPath.java
 @Data
 public class TokenPath {
-    private int pathIndex;
-    private List<TokenType> requiredTokens;  // ordered: prompt in this order
-    private String description;              // e.g. "PIN path"
+    private String pathId;                   // optional stable id used by scenarios
+    private List<TokenType> requiredTokens;  // ordered: the IVR prompts in this exact order
+    private String description;              // e.g. "PIN route"
 
     // Optional: maps a required token to alternative tokens that can satisfy it.
-    // Example: PIN -> [SSN_LAST4, DATE_OF_BIRTH] means providing SSN_LAST4
-    // or DATE_OF_BIRTH counts as meeting the PIN requirement.
+    // Keys must be required tokens of this path; alternatives must not duplicate another slot.
     private Map<TokenType, List<TokenType>> backupTokens;
+
+    // Optional route eligibility: the engine uses this route only when the group holds;
+    // otherwise it skips to the next eligible route (see §15.7).
+    private RiskConditionGroup riskConditions;
+
+    // Optional compensating controls: when the `when` group holds, waivedTokens
+    // are removed from this route's requirements for the session (see §15.7).
+    private List<RiskWaiver> riskWaivers;
+}
+
+// RiskConditionGroup.java — a boolean tree of conditions
+@Data
+public class RiskConditionGroup {
+    private ConditionMatch match = ConditionMatch.ALL; // ALL (and) | ANY (or)
+    private List<RiskCondition> conditions;            // leaf predicates
+    private List<RiskConditionGroup> groups;           // nested groups, evaluated first
 }
 ```
+
+**Risk policy model.** `riskRequirements` (level gate), `paths[].riskConditions` (route eligibility), `riskWaivers[].when` (compensating controls), and `riskConditions` on level-determination rules carry `RiskCondition` predicates over the three built-in factors (`TRUST_ID`, `SLX_SCORE`, `ANI_MATCH`) plus any factor a brand declares in `risk.factors` (`RiskFactorDefinition`). Every requirement is a `RiskConditionGroup`: `match: ALL` requires every child, `match: ANY` requires one, and `groups` nest, so `(A AND B) OR C` is expressible. A legacy flat array is deserialised as an `ALL` group, and a simple `ALL` group is serialised back as an array. The brand-level action when a level's requirements — or all of its routes — are unmet lives in `RiskPolicyConfig.onUnmetRequirement` (`CAP` or `REDIRECT_TO_AGENT`). The resolved values for one session are held in `RiskProfile` (see §15).
 
 **Identification-only brands.** When `identificationOnly = true`, the brand's goal is identification rather than authentication. Party lookup and disambiguation run unchanged. Two sub-modes are supported:
 
@@ -191,6 +213,9 @@ public class IvrSession {
     private Party matchedParty;
     private CustomerPreference customerPreferences;
     private int disambiguationAttemptCount;
+
+    // Risk signals resolved once the party is known; persisted and returned in responses
+    private RiskProfile riskProfile;
 
     // Source system that transferred this call (null if session started locally)
     private String transferredFrom;
@@ -280,7 +305,7 @@ Each brand's rule set lives in its own JSON file in the external directory (`./c
 }
 ```
 
-> BRAND_A's shipped config includes this `levelDetermination` block, so clients (including the admin console) can start BRAND_A calls without a caller-supplied `targetLevel` — the level is derived (see §3.4). Brands without the block keep the legacy requirement: `targetLevel` on start, used verbatim (the shipped sample brands all define `levelDetermination`; the legacy path is covered by tests via an in-memory brand).
+> BRAND_A's shipped config includes this `levelDetermination` block, so clients (including the admin console) can start BRAND_A calls without a caller-supplied `targetLevel` — the level is derived (see §3.4). Brands without the block keep the legacy requirement: `targetLevel` on start, used verbatim (the shipped sample brands all define `levelDetermination`; the legacy path is covered by tests via an in-memory brand). The admin console surfaces a **Required auth level** picker (defaulting to the brand's lowest level) for such brands, since they cannot derive a level.
 
 ### 3.2 Brand B — Simpler Config
 
@@ -381,6 +406,7 @@ Real IVR flows don't let the caller pick their auth level — the system leads t
 **Semantics.**
 
 - Rules are evaluated top to bottom; the **first** rule whose conditions **all** pass selects the level. A rule with an empty `conditions` list always matches (catch-all).
+- **Risk conditions** — an optional `riskConditions` list is ANDed with the party `conditions`; the rule matches only when both lists pass. This lets risk participate in choosing the target level (see §15.8).
 - If no rule matches, `defaultLevel` is used.
 - The derived level is clamped to the customer's `maxAllowedLevel` preference (same guard as `escalate()`).
 - Identification-only brands always stay at `NONE` — `levelDetermination` is skipped.
@@ -401,13 +427,16 @@ As of v2.1 the engine has been decomposed: `AuthEngine` orchestrates the token l
 
 Key design points in the actual implementation:
 
-- **8 constructor dependencies**: `BrandRulesRegistry`, `SessionRepository`, `PromptResolver`, `DisambiguationEngine`, `ActivePathManager`, `TokenSlotResolver`, `ExternalValidator`, `AttemptCoordinator`
+- **11 constructor dependencies**: `BrandRulesRegistry`, `SessionRepository`, `PromptResolver`, `DisambiguationEngine`, `ActivePathManager`, `TokenSlotResolver`, `ExternalValidator`, `AttemptCoordinator`, `RiskEvaluationEngine`, `RiskPolicyEngine`, `AuthPolicyApplier`
 - **Delegated collaborators**:
   - `ActivePathManager` — resolves the active `ActivePath` (rule + index + path), switches to fallback paths, advances/fails on exhaustion, and handles redirect-to-agent
-  - `TokenSlotResolver` — maps a submitted backup token to its required slot (`resolveBackupToken` / `findRequiredTokenForSlot`), computes `findNextRequired`, and builds the `acceptedTokens` list
+  - `TokenSlotResolver` — maps a submitted backup token to its required slot (`resolveBackupToken` / `findRequiredTokenForSlot`), computes `findNextRequired` against the **effective** (waiver-reduced) required set, and builds the `acceptedTokens` list
   - `PreferenceFilter` — static `isBlocked()` / `findAlternativeToken()` helpers for blocked-token skipping
   - `ExternalValidator` — runs the format → (party-field) → backend validation pipeline (see §4.4)
-  - `ResponseAssembler` — static factory methods (`collecting`, `authenticated`, `failed`, `redirectToAgent`) that build `AuthenticateResponse` objects from a session
+  - `ResponseAssembler` — static factory methods (`collecting`, `authenticated`, `failed`, `redirectToAgent`) that build `AuthenticateResponse` objects from a session, including the resolved `riskProfile`
+  - `RiskEvaluationEngine` — evaluates risk conditions and resolves a path's effective required tokens after waivers (§15.5/§15.7)
+  - `RiskPolicyEngine` — applies `riskRequirements` to a candidate level and returns a `RiskDecision` (unchanged / capped / blocked) (§15.6)
+  - `AuthPolicyApplier` — runs the party-resolved policy chain: risk-profile resolution, level determination (clamped to preference), and the risk cap. Shared by the single-party start path and the multi-round disambiguation path (§15.8)
 - **Session status `REDIRECT_TO_AGENT`** replaces the former `LOCKED` — the session redirects to a live agent for the configured `lockoutSeconds` duration; once `lockedUntil` elapses the next submission auto-resets the session to `COLLECTING`
 - **Terminal short-circuit**: once a session is `AUTHENTICATED` or `FAILED`, further token submissions return the current snapshot via `AuthenticateResponse.fromSession()` without mutation
 - **Processing log**: every token submission returns a `processingLog` (list of `ProcessingEvent`) narrating the engine's decisions
@@ -430,6 +459,10 @@ public class AuthEngine {
     private final ActivePathManager pathManager;
     private final TokenSlotResolver slotResolver;
     private final ExternalValidator externalValidator;
+    private final AttemptCoordinator attemptCoordinator;
+    private final RiskEvaluationEngine riskEvaluation;
+    private final RiskPolicyEngine riskPolicy;
+    private final AuthPolicyApplier authPolicyApplier;
 
     public AuthEngine(BrandRulesRegistry rulesRegistry,
                       SessionRepository sessionRepo,
@@ -437,7 +470,11 @@ public class AuthEngine {
                       DisambiguationEngine disambiguationEngine,
                       ActivePathManager pathManager,
                       TokenSlotResolver slotResolver,
-                      ExternalValidator externalValidator) {
+                      ExternalValidator externalValidator,
+                      AttemptCoordinator attemptCoordinator,
+                      RiskEvaluationEngine riskEvaluation,
+                      RiskPolicyEngine riskPolicy,
+                      AuthPolicyApplier authPolicyApplier) {
         this.rulesRegistry = rulesRegistry;
         this.sessionRepo = sessionRepo;
         this.promptResolver = promptResolver;
@@ -445,6 +482,10 @@ public class AuthEngine {
         this.pathManager = pathManager;
         this.slotResolver = slotResolver;
         this.externalValidator = externalValidator;
+        this.attemptCoordinator = attemptCoordinator;
+        this.riskEvaluation = riskEvaluation;
+        this.riskPolicy = riskPolicy;
+        this.authPolicyApplier = authPolicyApplier;
     }
 
     public AuthenticateResponse submitTokenWithCaller(String sessionId, TokenType tokenType,
@@ -487,9 +528,22 @@ public class AuthEngine {
 
 ```java
 public AuthenticateResponse evaluateProgress(IvrSession session, BrandAuthConfig config) {
+    // Risk gate: cap to the highest level the caller's risk profile permits (or deny)
+    RiskDecision riskDecision = riskPolicy.evaluate(config, session.getRiskProfile(),
+        session.getTargetLevel(), session.getCurrentLevel());
+    if (riskDecision.isBlocked()) {
+        return riskDenied(session, config, riskDecision);   // FAILED or REDIRECT_TO_AGENT
+    }
+    if (riskDecision.isCapped()) {
+        session.setTargetLevel(riskDecision.getEffectiveLevel());
+        sessionRepo.save(session);
+    }
+
     ActivePath active = pathManager.resolveActivePath(session, config);
+    // resolveActivePath() skips paths whose riskConditions fail: it returns the first
+    // risk-eligible path at/after the stored index (see §15.7).
     if (active.rule() == null) {
-        throw new IllegalArgumentException("No rule defined for level: " + session.getTargetLevel());
+        throw new BrandConfigException("No rule defined for level: " + session.getTargetLevel());
     }
     if (active.path() == null) {  // active index points past the last fallback path
         return failSession(session, "Authentication failed. All retry attempts exhausted.");
@@ -498,8 +552,10 @@ public AuthenticateResponse evaluateProgress(IvrSession session, BrandAuthConfig
     LevelRule rule = active.rule();
     TokenPath activePath = active.path();
 
-    // Next missing token on this path (null = path complete)
-    TokenType nextToken = TokenSlotResolver.findNextRequired(session.getValidatedTokens(), activePath);
+    // Next missing token on this path, after risk waivers (null = path complete)
+    Set<TokenType> effectiveRequired = riskEvaluation.effectiveRequiredTokens(
+        config, session.getRiskProfile(), activePath);
+    TokenType nextToken = TokenSlotResolver.findNextRequired(session.getValidatedTokens(), effectiveRequired);
     if (nextToken == null) {
         return completeAuthentication(session, config);   // AUTHENTICATED (or finalizeIdentification)
     }
@@ -525,6 +581,8 @@ public AuthenticateResponse evaluateProgress(IvrSession session, BrandAuthConfig
     return collecting(session, nextToken, acceptedTokens, rule.getMaxRetriesFor(nextToken), prompt);
 }
 ```
+
+Two risk hooks are visible here. The **risk gate** at the top re-applies the brand's risk policy on every progress evaluation: a capped decision rewrites `targetLevel` before the active path is resolved, and a blocked decision returns a terminal response (`FAILED` under `CAP`, `REDIRECT_TO_AGENT` under `REDIRECT_TO_AGENT`). `effectiveRequiredTokens(...)` removes any tokens waived by the resolved profile and **preserves the configured order**, so `findNextRequired` prompts for the first token the caller has not supplied yet in the order the author declared in `requiredTokens`. Brands with no `riskRequirements` get `RiskDecision.unchanged(...)` and behave exactly as before.
 
 `completeAuthentication()` sets `currentLevel = targetLevel` and `status = AUTHENTICATED` for standard brands; for an identification-only brand whose `targetLevel` is `NONE` it routes to `finalizeIdentification()` instead.
 
@@ -853,6 +911,7 @@ public class CallTransferRequest {
     private AuthLevel currentLevel;                 // level reached in source (default NONE)
     @NotNull   private AuthLevel targetLevel;       // level to reach
     private List<TokenType> validatedTokens;        // token types already validated externally
+    private Map<String, String> riskSignals;         // optional trust context; no party lookup runs
 }
 ```
 
@@ -915,6 +974,10 @@ public AuthenticateResponse transferSession(IvrSession session,
 
 ### 7.1 Endpoints
 
+Staff APIs require a Studio session and write header as described in section 16.
+Direct brand creation, editing, cloning, deletion and import via the legacy controller
+are denied. Only the approved Studio publication path writes brand policy files.
+
 | Method + Path | Purpose | Notes |
 |---|---|---|
 | `POST /ivr/authenticate` | Unified endpoint — start, transfer, submit token, or escalate | Discriminated by payload fields |
@@ -922,15 +985,11 @@ public AuthenticateResponse transferSession(IvrSession session,
 | `DELETE /ivr/authenticate/{id}` | End session (hangup) | Cleanup only |
 | `GET /api/brands` | List brand configs | |
 | `GET /api/brands/{id}` | Get a brand config | |
-| `POST /api/brands` | Create a brand config | Validates, writes file, registers live |
-| `PUT /api/brands/{id}` | Update a brand config | |
-| `DELETE /api/brands/{id}` | Delete a brand config | |
 | `POST /api/brands/validate` | Dry-run validate a config | |
-| `POST /api/brands/{id}/clone` | Clone a brand config | |
 | `GET /api/brands/{id}/export` | Export a brand config as JSON | |
-| `POST /api/brands/import` | Import a brand config from JSON | |
 | `GET /api/lookup-services` | List registered lookup services | |
 | `GET /api/lookup-services/bindings` | Show token→service bindings | |
+| `GET /api/risk-factors` | List built-in risk factors | `?brandId=X` appends the brand's `risk.factors` |
 | `GET /api/admin/sessions` | List active sessions | |
 | `GET /api/admin/sessions/search` | Search sessions | brand / status / callerId |
 | `GET /api/admin/sessions/{id}` | Get session detail | |
@@ -1010,6 +1069,7 @@ public class AuthenticateRequest {
     private TokenType tokenType;
     private String tokenValue;
     private Map<TokenType, String> initialTokens;
+    private Map<String, String> riskSignals;    // optional risk context (start/transfer only)
 }
 
 // AuthenticateResponse.java
@@ -1026,10 +1086,13 @@ public class AuthenticateResponse {
     private List<TokenType> acceptedTokens;     // tokens the client may submit at this step (required + unblocked backups)
     private SessionPhase    phase;              // DISAMBIGUATION or AUTHENTICATING
     private String          matchedPartyId;     // set once party disambiguation resolves
+    private Map<String, String> riskProfile;    // resolved factor code → value (empty map when none)
     private List<ProcessingEvent> processingLog; // audit events: token submissions, and the start
                                                 // response when levelDetermination derived the level
 }
 ```
+
+> **Risk DTOs.** `riskSignals` is accepted on the start and transfer payloads only (`StartAuthenticateRequest` / `CallTransferRequest`; the unified `AuthenticateRequestMapper` copies it). Keys are factor codes (case-insensitive) and values are strings; an unknown factor or an out-of-domain value is rejected with HTTP 400 `INVALID_REQUEST`. Every `AuthenticateResponse` — including status polls — carries `riskProfile`, the resolved factor map; it is empty when no signals were resolved. `riskSignals` is **trusted infrastructure input**: it is meant to be set by the calling IVR/contact-center platform, which already vouches for `callerId`. It must never be populated from end-caller input or exposed directly to untrusted clients, because a caller could otherwise self-declare `TRUST_ID=GREEN` and satisfy risk requirements. A real deployment must also disable the stub risk provider (`ivr.risk.stub-enabled=false`) and control the network boundary of the authenticate API.
 
 > **`targetLevel` on start is optional.** `StartAuthenticateRequest.targetLevel` has no `@NotNull`. For brands with a `levelDetermination` section the level is derived from call conditions and any caller-supplied value is ignored; for brands without one, omitting it is rejected (HTTP 400) because there is nothing to derive from.
 
@@ -1229,6 +1292,8 @@ public class AuthenticateService {
 }
 ```
 
+**Risk integration note.** The snippet above shows the pre-risk wiring. The current `AuthenticateService` injects `AuthPolicyApplier` and `RiskProfileService` in place of `LevelDeterminationEngine`: `proceedAfterPartyResolved()` delegates risk-profile resolution, level determination, and the risk cap to `AuthPolicyApplier.applyOnPartyResolved()`, and `transfer()` resolves the transfer's risk profile before handing off to the engine (see §15.8).
+
 ---
 
 ## 9. Session Storage (SQLite)
@@ -1253,6 +1318,7 @@ CREATE TABLE IF NOT EXISTS ivr_session (
     candidate_parties       TEXT,       -- JSON: List<Party>
     matched_party           TEXT,       -- JSON: Party
     customer_preferences    TEXT,       -- JSON: CustomerPreference
+    risk_profile            TEXT,       -- JSON: RiskProfile (resolved risk signals + provenance)
     disambiguation_attempt  INTEGER DEFAULT 0,
     version                 INTEGER NOT NULL DEFAULT 0,  -- optimistic locking
     transferred_from        TEXT,
@@ -1262,6 +1328,8 @@ CREATE TABLE IF NOT EXISTS ivr_session (
 );
 ```
 
+**Migration.** `risk_profile` was added to the schema after the table already existed in deployed databases (`schema.sql` carries an idempotent `ALTER TABLE ivr_session ADD COLUMN risk_profile TEXT;` migration). `DatabaseConfig` executes `schema.sql` with `setContinueOnError(true)`, so the "duplicate column name" error on a fresh database is logged and ignored, while a pre-existing database gets the column added on startup.
+
 ### 9.2 SqliteSessionRepository
 
 Key implementation details:
@@ -1269,7 +1337,7 @@ Key implementation details:
 - **save()**: Dispatches to `insert()` for new sessions (`version == 0`, sets version to 1) or `update()` for existing sessions (uses `UPDATE ... WHERE session_id = ? AND version = ?`). If the update affects 0 rows, a `SessionConflictException` (HTTP 409) is thrown.
 - **Sensitive data**: `collected_tokens` is always stored as `null` — raw token values (PINs, SSNs) are never persisted, only kept in memory for the duration of a single request.
 - **getOrThrow()**: Single query fetches the full row and checks TTL in Java. If expired, the session is deleted and a `SessionNotFoundException` is thrown.
-- **mapRow()**: Reads all 20 columns including `phase`, `candidate_parties` (JSON deserialized to `List<Party>`), `matched_party`, `customer_preferences`, `disambiguation_attempt`, `version`, `transferred_from`.
+- **mapRow()**: Reads all 21 columns including `phase`, `candidate_parties` (JSON deserialized to `List<Party>`), `matched_party`, `customer_preferences`, `risk_profile` (JSON deserialized to `RiskProfile`, defaulting to an empty profile when null), `disambiguation_attempt`, `version`, `transferred_from`.
 - **Cleanup**: A `@Scheduled` cleanup job runs at a fixed rate (default 60 seconds) and bulk-deletes sessions older than the configured TTL.
 
 ```java
@@ -1304,9 +1372,9 @@ public class SqliteSessionRepository implements SessionRepository {
             "INSERT INTO ivr_session " +
             "(session_id, brand_id, caller_id, current_level, target_level, status, " +
             "phase, collected_tokens, validated_tokens, attempt_counts, active_path_index, " +
-            "candidate_parties, matched_party, customer_preferences, " +
+            "candidate_parties, matched_party, customer_preferences, risk_profile, " +
             "disambiguation_attempt, version, transferred_from, locked_until, created_at, " +
-            "last_activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "last_activity_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             session.getSessionId(), session.getBrandId(), session.getCallerId(),
             session.getCurrentLevel().name(), session.getTargetLevel().name(),
             session.getStatus().name(),
@@ -1318,6 +1386,7 @@ public class SqliteSessionRepository implements SessionRepository {
             toJson(session.getCandidateParties()),
             toJson(session.getMatchedParty()),
             toJson(session.getCustomerPreferences()),
+            toJson(session.getRiskProfile()),
             session.getDisambiguationAttemptCount(),
             version,
             session.getTransferredFrom(),
@@ -1500,6 +1569,7 @@ External System (LEGACY_IVR)   AuthenticateController   TransferPoliciesRegistry
 ```
 
 State after transfer:
+```
   sessionId = <uuid>
   brandId = "BRAND_A"
   callerId = "5551234567"
@@ -1541,6 +1611,12 @@ public class IvrExceptionHandler {
     public ResponseEntity<ErrorResponse> handleTransferNotAllowed(TransferNotAllowedException e) {
         return ResponseEntity.status(403)
             .body(new ErrorResponse("TRANSFER_NOT_ALLOWED", e.getMessage()));
+    }
+
+    @ExceptionHandler(RiskRequirementException.class)
+    public ResponseEntity<ErrorResponse> handleRiskRequirement(RiskRequirementException e) {
+        return ResponseEntity.status(403)
+            .body(new ErrorResponse("RISK_REQUIREMENT_NOT_MET", e.getMessage()));
     }
 
     @ExceptionHandler(UnknownBrandException.class)
@@ -1613,6 +1689,7 @@ com.yourco.ivr
 │   ├── BrandController.java
 │   ├── IvrExceptionHandler.java
 │   ├── LookupServiceController.java       # GET /api/lookup-services (+ /bindings)
+│   ├── RiskFactorController.java          # GET /api/risk-factors[?brandId=]
 │   ├── SessionAdminController.java        # GET/DELETE /api/admin/sessions
 │   ├── TransferPoliciesController.java    # GET/PUT /api/transfers (hot-reload)
 │   ├── action/
@@ -1629,24 +1706,34 @@ com.yourco.ivr
 ├── domain
 │   ├── AuthLevel.java                      # NONE(0)..ADMIN(4)
 │   ├── TokenType.java                      # 7 types, each with a displayName
-│   ├── IvrSession.java                     # 20 fields + constructor defaults
+│   ├── IvrSession.java                     # 21 fields + constructor defaults (includes riskProfile)
 │   ├── SessionStatus.java                  # COLLECTING..FAILED (REDIRECT_TO_AGENT replaces LOCKED)
 │   ├── SessionPhase.java                   # DISAMBIGUATION / AUTHENTICATING
 │   ├── Party.java                          # 8 fields + additionalAttributes
 │   ├── CustomerPreference.java             # blockedTokens + maxAllowedLevel
+│   ├── RiskProfile.java                    # factor values + provenance (REQUEST/PROVIDER/DEFAULT)
+│   ├── RiskSignalSource.java               # REQUEST | PROVIDER | DEFAULT
 │   └── config/
-│       ├── BrandAuthConfig.java            # brandId + levelRules + identificationOnly + levelDetermination
-│       ├── LevelRule.java                  # paths + maxRetriesPerToken + tokenRetryLimits + lockoutSeconds
-│       ├── TokenPath.java                  # pathIndex + description + requiredTokens + backupTokens
+│       ├── BrandAuthConfig.java            # brandId + levelRules + identificationOnly + levelDetermination + risk
+│       ├── LevelRule.java                  # paths + retries + lockoutSeconds + riskRequirements
+│       ├── TokenPath.java                  # pathIndex + description + requiredTokens + backupTokens + riskWaivers
 │       ├── LevelDeterminationConfig.java   # rules + defaultLevel (declarative level selection)
-│       ├── LevelSelectionRule.java         # description + level + conditions
+│       ├── LevelSelectionRule.java         # description + level + conditions + riskConditions
 │       ├── LevelCondition.java             # type + key + value
 │       ├── LevelConditionType.java         # ANI_MATCHED | PARTY_ACTIVE | PRIMARY_ANI | PARTY_ATTRIBUTE
+│       ├── RiskPolicyConfig.java           # onUnmetRequirement + brand-declared factors
+│       ├── RiskFactorDefinition.java       # code + label + valueType + domain + defaultValue
+│       ├── RiskCondition.java              # factor + operator + value/values
+│       ├── RiskWaiver.java                 # description + when + waivedTokens
+│       ├── RiskOperator.java               # EQUALS..LESS_OR_EQUAL (8 operators)
+│       ├── RiskValueType.java              # ENUMERATED | NUMERIC
+│       ├── RiskUnmetAction.java            # CAP | REDIRECT_TO_AGENT
 │       ├── TransferPolicy.java
 │       └── TransferPoliciesConfig.java
 ├── engine
-│   ├── AuthEngine.java                     # orchestrator; 8 collaborator deps
-│   ├── LevelDeterminationEngine.java       # evaluates levelDetermination rules → DeterminationResult(level, reason)
+│   ├── AuthEngine.java                     # orchestrator; 11 collaborator deps
+│   ├── AuthPolicyApplier.java              # risk profile + level determination + risk cap on party resolution
+│   ├── LevelDeterminationEngine.java       # evaluates levelDetermination rules (party AND risk) → DeterminationResult
 │   ├── AttemptCoordinator.java             # retry/lockout coordination
 │   ├── DisambiguationEngine.java           # always-on, 3-round max
 │   ├── DisambiguationRule.java             # interface
@@ -1665,7 +1752,7 @@ com.yourco.ivr
 │   │   ├── ResponseAssembler.java          # response factory methods
 │   │   └── ProcessingLog.java              # processingLog builder
 │   ├── slot/
-│   │   └── TokenSlotResolver.java          # backup→slot mapping + accepted tokens
+│   │   └── TokenSlotResolver.java          # backup→slot mapping + accepted tokens + effective required set
 │   └── validation/
 │       └── ExternalValidator.java          # format → party-field → backend pipeline
 ├── lookup                                  # NEW — backend verification layer
@@ -1685,9 +1772,19 @@ com.yourco.ivr
 ├── preference/
 │   ├── CustomerPreferenceProvider.java
 │   └── StubCustomerPreferenceProvider.java
+├── risk                                    # risk factor catalog + resolution + policy evaluation
+│   ├── BuiltInRiskFactor.java              # TRUST_ID / SLX_SCORE / ANI_MATCH definitions
+│   ├── RiskFactorCatalog.java              # built-ins + brand factors (case-insensitive)
+│   ├── RiskSignalProvider.java             # SPI for external risk signals
+│   ├── RiskSignalContext.java              # callerId + brandId + party (nullable)
+│   ├── StubRiskSignalProvider.java         # dev/test provider (party attributes, @ConditionalOnProperty)
+│   ├── RiskProfileService.java             # request → provider → default resolution
+│   ├── RiskEvaluationEngine.java           # comparison semantics + waiver/effective-token resolution
+│   ├── RiskPolicyEngine.java               # riskRequirements → CAP / REDIRECT_TO_AGENT decision
+│   └── RiskDecision.java                   # requested/effective level + capped/blocked + unmet list
 ├── service
-│   ├── AuthenticateService.java            # 7 deps, disambig wiring, initial tokens
-│   └── BrandService.java
+│   ├── AuthenticateService.java            # 9 deps, disambig wiring, initial tokens, risk resolution
+│   └── BrandService.java                   # brand CRUD + risk-config validation
 ├── validator
 │   ├── TokenValidator.java
 │   ├── TokenValidatorRegistry.java
@@ -1710,8 +1807,9 @@ com.yourco.ivr
 │   ├── DatabaseConfig.java
 │   ├── SessionRepository.java
 │   └── SqliteSessionRepository.java        # insert/update with optimistic locking
-└── exception/                              # 10 custom exceptions:
+└── exception/                              # 11 custom exceptions:
     ├── BrandConfigException.java
+    ├── RiskRequirementException.java       # 403 RISK_REQUIREMENT_NOT_MET (explicit escalation denied)
     ├── SessionConflictException.java
     ├── SessionLockedException.java
     ├── SessionNotFoundException.java
@@ -1983,7 +2081,615 @@ Customer asked only for allowed tokens
 
 ---
 
+## 15. Risk Factors & Risk-Adaptive Authentication
+
+Authentication decisions can depend on **risk signals** about the call, not only on which tokens the caller supplied. A *risk factor* is a named call signal with a typed value domain. A brand attaches conditions over those factors to three places:
+
+- an auth level (`LevelRule.riskRequirements`) — the level is reachable only when they hold;
+- a token path (`TokenPath.riskWaivers`) — tokens can be subtracted from the path when they hold;
+- a `levelDetermination` rule (`LevelSelectionRule.riskConditions`) — risk participates in selecting the target level.
+
+The feature is configuration-driven: declaring a new factor or gating an existing level needs no Java change.
+
+> ⚠️ **Security note — `riskSignals` is trusted infrastructure input.** The request field is meant to be populated by the IVR/contact-center platform, which already vouches for `callerId`. It must never be populated from end-caller input and must never be exposed directly to untrusted clients: a caller could otherwise self-declare `TRUST_ID=GREEN` and satisfy risk requirements. A real deployment must also disable the stub risk provider (`ivr.risk.stub-enabled=false`), supply a real `RiskSignalProvider`, and control the network boundary of the authenticate API.
+
+### 15.1 Domain Model
+
+`RiskProfile` is the resolved snapshot for one session. It stores a value per factor plus the **provenance** of that value, so a policy decision can be explained later. The final profile is captured once the caller's party is known (or at transfer creation), persisted with the session, and never mutated afterwards.
+
+```java
+// RiskProfile.java — resolved values + provenance
+@Data
+public class RiskProfile {
+    private Map<String, String> values;                 // factor code → value
+    private Map<String, RiskSignalSource> sources;      // factor code → REQUEST | PROVIDER | DEFAULT
+
+    public String value(String code);                   // null when the factor is absent
+    public RiskSignalSource source(String code);
+    public boolean contains(String code);
+    public void put(String code, String value, RiskSignalSource source);
+    public boolean isEmpty();
+    public Map<String, String> asMap();                 // read-only view of values
+}
+
+// RiskSignalSource.java
+public enum RiskSignalSource {
+    REQUEST,    // supplied in riskSignals on the start/transfer request — highest precedence
+    PROVIDER,   // returned by a RiskSignalProvider
+    DEFAULT     // the factor's configured defaultValue — lowest precedence
+}
+```
+
+Risk values are classifications (trust colour, score, ANI match), not credentials, so they are safe to log and to return to the client.
+
+```java
+// RiskSignalProvider.java — SPI for external risk signals
+public interface RiskSignalProvider {
+    Map<String, String> lookup(RiskSignalContext context);
+}
+
+// RiskSignalContext.java — callerId + brandId + the resolved party (null when no party lookup ran)
+@Data
+public class RiskSignalContext {
+    private final String callerId;
+    private final String brandId;
+    private final Party party;
+}
+```
+
+### 15.2 Built-In Factors
+
+Three factors are always available, even for a brand with no `risk` section. They are defined by `BuiltInRiskFactor` and materialised by `RiskFactorCatalog.builtIns()`:
+
+| Code | `valueType` | Domain | `defaultValue` | Meaning |
+|---|---|---|---|---|
+| `TRUST_ID` | `ENUMERATED` | `RED`, `GREEN` | `RED` (fail-closed) | Caller trust classification from the trust/identity platform. A missing signal is treated as untrusted. |
+| `SLX_SCORE` | `NUMERIC` | `-5` .. `5` (inclusive) | `0` | Caller risk score; `+5` is lowest risk, `-5` highest. |
+| `ANI_MATCH` | `ENUMERATED` | `MATCH`, `PARTIAL`, `NO_MATCH` | none | How well the calling number matches the account on file. It stays **absent** when no party was resolved, so every condition on it fails. |
+
+Brands add factors under `risk.factors` (see the JSON example in §15.3). Codes are case-insensitive; `RiskFactorCatalog` normalises them to upper case. A brand may not redefine a built-in — `BrandService.validate()` rejects a collision, and `RiskFactorCatalog` would keep the built-in definition anyway as a runtime fallback.
+
+### 15.3 Configuration Model
+
+```java
+// BrandAuthConfig.java — new field
+private RiskPolicyConfig risk;
+
+// RiskPolicyConfig.java
+@Data
+public class RiskPolicyConfig {
+    private RiskUnmetAction onUnmetRequirement;        // CAP (default) | REDIRECT_TO_AGENT
+    private List<RiskFactorDefinition> factors;        // brand-declared factors
+}
+
+// RiskFactorDefinition.java
+@Data
+public class RiskFactorDefinition {
+    private String code;                 // case-insensitive; may not collide with a built-in
+    private String label;                // human-readable name
+    private RiskValueType valueType;     // ENUMERATED | NUMERIC
+    private List<String> allowedValues;  // ENUMERATED only
+    private BigDecimal minValue;         // NUMERIC only, inclusive
+    private BigDecimal maxValue;         // NUMERIC only, inclusive
+    private String defaultValue;         // null = factor stays absent when unresolved (fail-closed)
+    private String description;
+    private boolean builtIn;             // true only for the three platform-defined factors
+}
+
+// RiskCondition.java — used by riskRequirements, riskWaivers[].when, riskConditions
+@Data
+public class RiskCondition {
+    private String factor;               // factor code, e.g. TRUST_ID
+    private RiskOperator operator;       // EQUALS .. LESS_OR_EQUAL
+    private String value;                // single-value operators
+    private List<String> values;         // IN / NOT_IN
+}
+
+// RiskConditionGroup.java — used by riskRequirements, riskWaivers[].when, riskConditions
+@Data
+public class RiskConditionGroup {
+    private ConditionMatch match;        // ALL (and) | ANY (or), defaults to ALL
+    private List<RiskCondition> conditions;
+    private List<RiskConditionGroup> groups;
+}
+
+// RiskWaiver.java — on TokenPath
+@Data
+public class RiskWaiver {
+    private String description;
+    private RiskConditionGroup when;     // must hold; empty = unconditional
+    private List<TokenType> waivedTokens;
+}
+
+// New fields on existing model classes
+LevelRule.riskRequirements          : RiskConditionGroup
+TokenPath.riskConditions            : RiskConditionGroup   // route eligibility
+TokenPath.riskWaivers               : List<RiskWaiver>
+LevelSelectionRule.riskConditions   : List<RiskCondition>   // decision rules stay flat AND
+```
+
+The following schematic example shows the structure. The shipped file also defines `BASIC` and `ELEVATED`; this excerpt keeps one level for brevity.
+
+```json
+{
+  "brandId": "RISK_DEMO",
+  "risk": {
+    "onUnmetRequirement": "CAP",
+    "factors": [
+      { "code": "DEVICE_TRUST", "label": "Device Trust", "valueType": "ENUMERATED",
+        "allowedValues": ["LOW", "HIGH"], "defaultValue": "LOW",
+        "description": "Device / browser reputation supplied by the IVR platform" }
+    ]
+  },
+  "levelRules": {
+    "STANDARD": {
+      "paths": [
+        {
+          "pathIndex": 0,
+          "requiredTokens": ["ACCOUNT_NUMBER", "PIN"],
+          "riskWaivers": [
+            {
+              "description": "Strong trust waives the PIN",
+              "when": [
+                { "factor": "TRUST_ID", "operator": "EQUALS", "value": "GREEN" },
+                { "factor": "SLX_SCORE", "operator": "GREATER_OR_EQUAL", "value": "3" }
+              ],
+              "waivedTokens": ["PIN"]
+            }
+          ]
+        }
+      ],
+      "riskRequirements": [
+        { "factor": "TRUST_ID", "operator": "NOT_EQUALS", "value": "RED" }
+      ]
+    }
+  },
+  "levelDetermination": {
+    "rules": [
+      { "level": "ELEVATED", "conditions": [ { "type": "PARTY_ACTIVE" } ],
+        "riskConditions": [ { "factor": "TRUST_ID", "operator": "EQUALS", "value": "GREEN" } ] }
+    ]
+  }
+}
+```
+
+Conditions in the four placements are evaluated independently:
+
+| Placement | Evaluation |
+|---|---|
+| `levelRules[LEVEL].riskRequirements` | ALL conditions must hold for the level to be reachable. Empty/null means no restriction. |
+| `levelRules[LEVEL].paths[i].riskConditions` | ALL conditions must hold for that path to be eligible. Ineligible paths are skipped; if no path at the level is eligible, the level is treated as unreachable and the risk policy caps/redirects. |
+| `levelRules[LEVEL].paths[i].riskWaivers[]` | When every condition in `when` holds, the waiver's `waivedTokens` are removed from that path's effective requirements. |
+| `levelDetermination.rules[i].riskConditions` | ANDed with the rule's party `conditions`; a rule matches only when both lists pass. |
+
+A path-level example (from `config/brands/path_risk_demo.json`):
+
+```json
+"BASIC": {
+  "paths": [
+    { "pathIndex": 0, "description": "Trusted caller — account number only",
+      "requiredTokens": ["ACCOUNT_NUMBER"],
+      "riskConditions": [
+        { "factor": "TRUST_ID", "operator": "EQUALS", "value": "GREEN" },
+        { "factor": "SLX_SCORE", "operator": "GREATER_OR_EQUAL", "value": "3" }
+      ] },
+    { "pathIndex": 1, "description": "Standard — account number + PIN",
+      "requiredTokens": ["ACCOUNT_NUMBER", "PIN"] }
+  ]
+}
+```
+
+Trusted callers take path 0 and complete with the account number; everyone else skips to path 1 and is prompted for the PIN. Path conditions choose the *route*; `riskWaivers` choose which tokens that route needs; `riskRequirements` decide whether the level is reachable at all.
+
+The admin console's `BrandEditor` authors these placements directly — the brand-level risk policy card (unmet action + declared factors), per-level risk requirements, per-path risk conditions, and per-path waivers — using the shared `RiskConditionEditor`. `levelDetermination.rules[].riskConditions` remains authored through JSON import/export, since the editor does not model level-determination rules.
+
+### 15.4 Resolution Precedence — `RiskProfileService`
+
+`RiskProfileService.resolve(config, session, requestSignals)` builds the profile from three sources. Request values override provider values; configured defaults fill only the factors that remain absent:
+
+1. **Provider signals** — every `RiskSignalProvider` bean is called with a `RiskSignalContext(callerId, brandId, matchedParty)`. The shipped `StubRiskSignalProvider` reads the resolved party's `trustId` and `slxScore` attributes and derives `ANI_MATCH` (`MATCH` when `primaryAni`, otherwise `PARTIAL`); with no party it emits nothing.
+2. **Request signals** — the `riskSignals` map from the start/transfer request overrides provider values.
+3. **Configured defaults** — any declared factor still absent gets its `defaultValue`; factors with a null default stay absent.
+
+`RiskFactorCatalog.forBrand(config)` supplies the definitions: built-ins first, then brand-declared factors, deduplicated by normalised code.
+
+Failure behaviour is fail-closed:
+
+- A **request** signal with an unknown factor code, a blank code, or a value outside the factor's domain causes `IllegalArgumentException` → HTTP **400 `INVALID_REQUEST`**. Risk input never silently changes a policy decision.
+- A **provider** failure (runtime exception) is logged at WARN and skipped; the remaining providers, request signals, and defaults still apply.
+- A provider signal for a factor the brand does not declare is ignored (DEBUG log). A provider signal whose value is invalid is logged at WARN and ignored.
+- A factor with no value in the profile is **absent**; §15.5 explains why that fails closed.
+
+At session creation, `AuthenticateService.start()` calls `RiskProfileService.requestSignalsOnly(...)` to validate and retain the request signals. That allows a multi-round disambiguation to keep them; when the party is finally known, `AuthPolicyApplier` re-resolves the full profile using the retained request values. A transfer resolves the profile immediately (there is no party lookup) and then hands off to the engine.
+
+The resolved `RiskProfile` is stored on `IvrSession.riskProfile`, persisted in the `risk_profile` column, and projected into every `AuthenticateResponse.riskProfile`.
+
+### 15.5 Condition Semantics — `RiskEvaluationEngine`
+
+`RiskOperator` has eight values:
+
+| Operator | Uses | Factor types | Semantics |
+|---|---|---|---|
+| `EQUALS` | `value` | both | Enumerated: case-insensitive string equality. Numeric: `BigDecimal` value equality. |
+| `NOT_EQUALS` | `value` | both | Negation of `EQUALS`. |
+| `IN` | `values` | both | True when the factor value equals any listed value. |
+| `NOT_IN` | `values` | both | True when the factor value equals none of the listed values. |
+| `GREATER_THAN` | `value` | `NUMERIC` only | `actual > expected`. |
+| `GREATER_OR_EQUAL` | `value` | `NUMERIC` only | `actual >= expected`. |
+| `LESS_THAN` | `value` | `NUMERIC` only | `actual < expected`. |
+| `LESS_OR_EQUAL` | `value` | `NUMERIC` only | `actual <= expected`. |
+
+Rules:
+
+- **Numeric comparison is value-based**, using `BigDecimal.compareTo`: `5` equals `5.0`, and `SLX_SCORE >= 3` holds for `3.00`.
+- **Enumerated comparison is case-insensitive**: `GREEN`, `green`, and ` Green ` all match.
+- **A factor absent from the profile fails every operator** — including `NOT_EQUALS` and `NOT_IN`. This is the fail-closed rule: an unknown risk signal can never satisfy a requirement or trigger a waiver.
+- A null/malformed condition, a condition without an operator, an unparseable numeric value, or an ordering operator applied to a non-numeric factor evaluates to `false`. Ordering on an enumerated factor is also rejected at config time (§15.12).
+- `unmetRequirements(...)` returns a log-safe description of each failing condition (e.g. `SLX_SCORE GREATER_OR_EQUAL 3`); an empty list means all conditions hold. These strings are used in processing logs and error messages and contain only configured constants.
+- `isPathEligible(config, profile, path)` is `allMatch(path.riskConditions)`; a null path is never eligible. An empty/omitted condition list means always eligible, so paths without risk conditions behave exactly as before.
+
+### 15.6 CAP vs. REDIRECT_TO_AGENT — `RiskPolicyEngine`
+
+`RiskPolicyEngine.evaluate(config, profile, requested, floor)` decides what a candidate level may become. `floor` is the level the session has already achieved (`currentLevel`), which the cap must never go below. The result is a `RiskDecision` with `requestedLevel`, `effectiveLevel`, `capped`, `blocked`, `action`, and the list of unmet requirements.
+
+One guard runs first: if `requested` is below `floor`, the decision is `unchanged` — a target that is not a step-up is never blocked (equality is still evaluated, which is what lets an identification-only `NONE` rule enforce its requirements).
+
+The evaluation is:
+
+1. If the requested level has no `riskRequirements` and at least one of its paths is eligible → `unchanged(requested)`.
+2. Evaluate the level's `riskRequirements` and its path eligibility. If nothing fails → `unchanged(requested)`.
+3. Otherwise read `risk.onUnmetRequirement`; when unset it defaults to `CAP`.
+4. **`REDIRECT_TO_AGENT`** → `blocked(requested, ...)` immediately; never downgrade.
+5. **`CAP`** → consider every level defined in `levelRules`, sorted by rank descending:
+   - skip candidates at or above `requested` (the requested level already failed);
+   - stop once candidates drop below `floor` (descending order);
+   - pick the first **level-eligible** candidate — its own `riskRequirements` pass and at least one of its paths is eligible → `capped(requested, candidate)`.
+   If no candidate qualifies → `blocked(requested, ..., CAP)`.
+
+The unmet list explains every reason the level failed: unmet `riskRequirements` first, and — when no path is eligible — one entry per failing path such as `path 0: TRUST_ID EQUALS RED`. A level that has requirements satisfied but no eligible path is therefore capped/redirected exactly like one whose requirements failed.
+
+`AuthEngine.riskDenied()` turns a blocked decision into the terminal response:
+
+| Action | Session outcome |
+|---|---|
+| `CAP` (no eligible level) | `status = FAILED`; the response message lists the unmet requirements. |
+| `REDIRECT_TO_AGENT` | `status = REDIRECT_TO_AGENT`; `lockedUntil = now + lockoutSeconds` for the level's rule (300 seconds when `lockoutSeconds` is unset), and the response carries `lockedUntil`. |
+
+A capped decision rewrites `session.targetLevel` to the effective level and continues at that level. The gate is re-applied on every `evaluateProgress()` call, so a cap cannot be bypassed by submitting more tokens — the risk profile is fixed for the session. Brands with no risk requirements are untouched (`RiskDecision.unchanged`).
+
+### 15.7 Path Eligibility, Risk Waivers, and Effective Token Requirements
+
+**Path eligibility.** A path is used only when every condition in `paths[i].riskConditions` holds (`RiskEvaluationEngine.isPathEligible`). Empty/omitted conditions mean always eligible. `ActivePathManager.resolveActivePath()` returns the first eligible path at or after the stored index, and `switchToFallbackPath()` / `advanceToNextPathOrFail()` skip ineligible paths when moving forward. The stored index still advances monotonically; the selected path is simply the first one that qualifies.
+
+This is how a brand publishes alternative routes within one level — a risk-light route and a stronger fallback:
+
+```json
+"BASIC": {
+  "paths": [
+    { "pathIndex": 0, "requiredTokens": ["ACCOUNT_NUMBER"],
+      "riskConditions": [ { "factor": "TRUST_ID", "operator": "EQUALS", "value": "GREEN" } ] },
+    { "pathIndex": 1, "requiredTokens": ["ACCOUNT_NUMBER", "PIN"] }
+  ]
+}
+```
+
+If no path at the requested level is eligible, the level is unreachable and §15.6's cap/redirect logic applies (the unmet list names each failing path). This check runs before path resolution, so a level with no eligible route never prompts for a token it cannot complete.
+
+**Waivers.** `RiskEvaluationEngine.effectiveRequiredTokens(config, profile, path)` returns the path's `requiredTokens` minus every token waived by a currently-firing `RiskWaiver`. A waiver fires when **all** its `when` conditions hold; an empty or null `when` list waives unconditionally. `waivedTokens(...)` exposes the union for diagnostics.
+
+The effective set is used everywhere token requirements are read:
+
+- `AuthEngine.evaluateProgress()` computes the next required token from it, so a waived token is never prompted;
+- `AuthEngine.processTokenInAuthPhase()` computes `acceptedTokens` from the same effective set;
+- identification-only brands promoting pre-collected tokens to validated tokens (`markCollectedTokensSatisfyingNoneRule`) use it too.
+
+Consequences:
+
+- A path can be shortened to a subset of its configured tokens.
+- Waiving **every** token on a path makes the path complete on risk alone: `findNextRequired` returns `null` and the level completes without collecting any token.
+- Waivers affect **token** requirements only. Path `riskConditions` choose the route, and the level's `riskRequirements` still gate whether the level is reachable at all; the `risk.onUnmetRequirement` action still applies.
+- Waived tokens must be a subset of the path's `requiredTokens`; `BrandService.validate()` rejects any other token, and requires at least one `waivedTokens` entry per waiver.
+- A path may combine `riskConditions` and `riskWaivers`: conditions decide whether the route is used, waivers decide what that route needs.
+
+### 15.8 Enforcement Points
+
+Risk policy is applied at every point that can establish or advance an auth level:
+
+| Point | Behaviour |
+|---|---|
+| **Single-party start** | `AuthenticateService.start()` resolves the party and preferences, then `AuthPolicyApplier.applyOnPartyResolved()` resolves the risk profile, applies level determination (clamped to the customer's `maxAllowedLevel`), and applies the risk cap. `AuthEngine.evaluateProgress()` then re-checks the gate. |
+| **Multi-round disambiguation** | Request signals are validated and stored at session creation. When the final token resolves the party, `AuthEngine.handleDisambiguationPhase()` calls `AuthPolicyApplier.applyOnPartyResolved(session, config, null, ...)` — reusing the retained request values — before `onPartyResolved()`. This is the shared `AuthPolicyApplier` extraction: before it existed this path skipped level determination (and therefore risk), a pre-existing gap. |
+| **Transfer creation** | `AuthenticateService.transfer()` resolves the profile from request signals, providers, and defaults, then `AuthEngine.transferSession()` → `onPartyResolved()` → `evaluateProgress()`. Transfers run **without party lookup**, so the shipped stub provider emits nothing; only request signals and configured defaults apply, and `TRUST_ID` defaults to `RED`, capping transferred sessions unless the source system supplies signals. |
+| **Every progress evaluation** | `AuthEngine.evaluateProgress()` runs the risk gate before resolving the active path. Because signals are fixed for the session, the decision is stable; the check exists so path advancement, token completion, and initial-token processing cannot bypass it. |
+| **Path resolution / fallback** | `ActivePathManager.resolveActivePath()` returns the first risk-eligible path at or after the stored index; `switchToFallbackPath()` and `advanceToNextPathOrFail()` skip ineligible paths. A retry therefore never lands on a route the caller's risk profile forbids, and an ineligible path is never prompted. |
+| **Escalation** | `AuthEngine.escalate()` evaluates the new target level against the current level as floor. If the decision is **capped or blocked**, it throws `RiskRequirementException` → HTTP **403 `RISK_REQUIREMENT_NOT_MET`**; an explicit escalation is never silently downgraded. The customer `maxAllowedLevel` check still runs first (400 if exceeded). |
+| **Level determination** | `LevelDeterminationEngine.determine()` ANDs each rule's party conditions with its `riskConditions`. Risk therefore participates in choosing the target level, not just in vetoing it. |
+| **Identification-only brands** | A brand with a `NONE`-level rule runs risk requirements like any level. With no lower level to cap to, a failing `NONE` requirement under `CAP` ends in `FAILED` (or `REDIRECT_TO_AGENT`). Brands without a `NONE` rule finalize identification immediately and are unaffected. |
+
+**Interaction with preferences.** Customer `maxAllowedLevel` is applied before the risk cap: `AuthPolicyApplier` clamps the derived level first, then evaluates risk; `escalate()` checks the preference cap first, then risk. The effective level is therefore `min(derived-or-requested, maxAllowedLevel, risk-eligible level)`.
+
+### 15.9 New Classes and Responsibilities
+
+| Class | Responsibility |
+|---|---|
+| `domain/config/RiskValueType` | `ENUMERATED` / `NUMERIC` domain marker. |
+| `domain/config/RiskOperator` | The eight comparison operators; exposes `isNumericOnly()` and `isSingleValue()`. |
+| `domain/config/RiskFactorDefinition` | A factor's code, type, domain (`allowedValues` or `minValue`/`maxValue`), default, and `builtIn` flag. |
+| `domain/config/RiskCondition` | One predicate: factor + operator + `value` or `values`. |
+| `domain/config/RiskWaiver` | A compensating control: `when` conditions + `waivedTokens`. |
+| `domain/config/RiskPolicyConfig` | Brand-level `onUnmetRequirement` action and declared `factors`. |
+| `domain/config/RiskUnmetAction` | `CAP` (default) / `REDIRECT_TO_AGENT`. |
+| `domain/RiskProfile` | Resolved factor values + provenance for one session. |
+| `domain/RiskSignalSource` | Provenance enum: `REQUEST` / `PROVIDER` / `DEFAULT`. |
+| `risk/BuiltInRiskFactor` | Definitions and constants for `TRUST_ID`, `SLX_SCORE`, `ANI_MATCH`. |
+| `risk/RiskFactorCatalog` | Built-ins + brand factor lookup; case-insensitive normalisation. |
+| `risk/RiskSignalProvider` | SPI for external risk signal lookup. |
+| `risk/RiskSignalContext` | Read-only provider input (`callerId`, `brandId`, nullable `party`). |
+| `risk/StubRiskSignalProvider` | Dev/test provider deriving signals from party attributes (`trustId`, `slxScore`, `primaryAni`); `@ConditionalOnProperty(ivr.risk.stub-enabled)`. |
+| `risk/RiskProfileService` | Precedence resolution, request validation, and provenance. |
+| `risk/RiskEvaluationEngine` | Condition comparison, path eligibility, unmet-requirement descriptions, waiver + effective-token resolution. |
+| `risk/RiskPolicyEngine` | Applies level `riskRequirements` and path eligibility, returns `RiskDecision`; implements CAP walk-down. |
+| `risk/RiskDecision` | Requested/effective level, `capped`/`blocked`, action, unmet list (level requirements and failing paths). |
+| `engine/AuthPolicyApplier` | Party-resolved policy chain (profile → level determination → risk cap), shared by single-party and disambiguation paths. |
+| `engine/AuthEngine` (changed) | Risk gate in `evaluateProgress`, waiver-aware token requirements, 403 escalation denial, risk terminal handling. |
+| `engine/LevelDeterminationEngine` (changed) | Accepts the `RiskProfile` and ANDs `riskConditions` with party conditions. |
+| `engine/path/ActivePathManager` (changed) | Selects the first risk-eligible path and skips ineligible paths during fallback switching. |
+| `engine/slot/TokenSlotResolver` (changed) | `findNextRequired` consumes the effective (waiver-reduced) required set. |
+| `service/BrandService` (changed) | Validates declared factors, every condition list, and waivers. |
+| `service/AuthenticateService` (changed) | Validates/persists request signals at start; resolves the transfer profile. |
+| `api/RiskFactorController` | `GET /api/risk-factors` and `GET /api/risk-factors?brandId=`. |
+| `exception/RiskRequirementException` | 403 `RISK_REQUIREMENT_NOT_MET` for a denied explicit escalation. |
+
+### 15.10 API and DTO Changes
+
+| Surface | Change |
+|---|---|
+| `POST /ivr/authenticate` — start | New optional `riskSignals` (`Map<String,String>`). Keys are factor codes; values are strings. |
+| `POST /ivr/authenticate` — transfer | New optional `riskSignals`; the only way to supply trust context for a transferred call. |
+| `POST /ivr/authenticate` — token/escalate | `riskSignals` is ignored on these actions; the session profile is fixed at party resolution. |
+| Every `AuthenticateResponse` | New `riskProfile` (`Map<String,String>`, factor → value); empty map when nothing was resolved. Returned by start, token, escalate, transfer, and status calls. |
+| `GET /api/risk-factors` | Returns the three built-in `RiskFactorDefinition` objects. |
+| `GET /api/risk-factors?brandId=X` | Built-ins followed by the brand's `risk.factors`; unknown brand → 400 `UNKNOWN_BRAND`. |
+| Error code | New HTTP **403** `RISK_REQUIREMENT_NOT_MET` for an explicit escalation denied by risk. |
+| Error code | Unknown factor code / invalid value in `riskSignals` → HTTP **400** `INVALID_REQUEST`. |
+
+`AuthenticateRequestMapper` copies `riskSignals` into `StartAuthenticateRequest` and `CallTransferRequest`. `ResponseAssembler` and `AuthenticateResponse.fromSession()` populate `riskProfile` from `IvrSession.riskProfile`, so no code path can omit it.
+
+### 15.11 Persistence and Configuration
+
+- **Schema** — `ivr_session.risk_profile TEXT` stores the Jackson-serialised `RiskProfile` (values + sources). `SqliteSessionRepository` writes it on insert/update and reads it in `mapRow()`, defaulting to an empty `RiskProfile` when null.
+- **Migration** — `schema.sql` includes `ALTER TABLE ivr_session ADD COLUMN risk_profile TEXT;`. `DatabaseConfig` runs the script with `continueOnError`, so the duplicate-column error on a fresh database is ignored while an existing database is upgraded in place.
+- **Property** — `ivr.risk.stub-enabled` (default `true`, `matchIfMissing = true`). It controls the `StubRiskSignalProvider`; production deployments must set it to `false` and provide a real `RiskSignalProvider`.
+- **Stub inputs** — the stub reads the party's `trustId` and `slxScore` additional attributes and `primaryAni`. `StubPartyLookupProvider` ships two risk-focused ANIs: `5550000200` (trusted — `trustId=GREEN`, `slxScore=5`) and `5550000300` (risky — `trustId=RED`, `slxScore=-4`).
+- **Demo brand** — `config/brands/risk_demo.json` (`RISK_DEMO`) demonstrates the whole feature: `CAP` policy; a `DEVICE_TRUST` factor (default `LOW`); `ELEVATED` requires `TRUST_ID=GREEN`, `SLX_SCORE>=1`, and `DEVICE_TRUST=HIGH`; `STANDARD` requires `TRUST_ID!=RED` and waives the PIN for `GREEN`+`SLX_SCORE>=3`; a `levelDetermination` rule routes active `GREEN`+`SLX_SCORE>=3` callers to `ELEVATED`. With the stub, `5550000200` is routed to `ELEVATED` but capped to `STANDARD` (and completes on `ACCOUNT_NUMBER` alone because the PIN is waived) unless the request supplies `DEVICE_TRUST=HIGH`; `5550000300` is capped to `BASIC`.
+- **Path-risk demo brand** — `config/brands/path_risk_demo.json` (`PATH_RISK`) demonstrates path-level eligibility. `levelDetermination` defaults every caller to `BASIC`, whose path 0 requires only `ACCOUNT_NUMBER` when `TRUST_ID=GREEN` and `SLX_SCORE>=3`; path 1 (`ACCOUNT_NUMBER + PIN`) is the unconditional fallback. With the stub, `5550000200` completes `BASIC` on the account number alone, while `5550000300` (RED, SLX −4) and the default caller `5551234567` (GREEN, SLX 0) skip path 0 and are prompted for the PIN.
+
+### 15.12 Validation Rules
+
+`BrandService.validate()` additionally checks all risk configuration and rejects the config (HTTP 400) when any of the following fails:
+
+**Declared factors (`risk.factors`)**
+- No null entries; every factor has a non-blank `code`.
+- No code collides with a built-in (`TRUST_ID`, `SLX_SCORE`, `ANI_MATCH`), and no duplicate codes (case-insensitive).
+- `valueType` is present.
+- `ENUMERATED` factors declare a non-empty `allowedValues` list with no blank entries.
+- `NUMERIC` factors have `minValue <= maxValue` when both are present.
+- A non-null `defaultValue` is inside the factor's domain.
+
+**Conditions (`riskRequirements`, `riskConditions`, and every `riskWaivers[].when`)**
+- No null entries; every condition has a non-blank `factor`.
+- The factor is either a built-in or declared by the brand.
+- An `operator` is present.
+- Ordering operators are used only with `NUMERIC` factors.
+- Single-value operators supply a non-blank `value`; `IN`/`NOT_IN` supply a non-empty `values` list.
+- Every supplied value is inside the factor's domain (valid enum token or parseable, in-range number).
+
+**Waivers (`riskWaivers`)**
+- No null entries; each waiver lists at least one `waivedTokens` entry.
+- Every waived token is present in that path's `requiredTokens`.
+- Every `when` condition is valid under the rules above.
+
+**Path conditions (`paths[i].riskConditions`)**
+- Each path's condition list is validated with the same rules as every other condition list; the context string names the level and path (e.g. `level BASIC path 0 riskConditions[1]`).
+- A path without conditions is always eligible; the validator does not require an unconditional path, so a brand may deliberately gate every route (the risk policy then caps or redirects callers who fit none).
+
+Runtime input is validated separately by `RiskProfileService`: unknown codes, blank codes, and out-of-domain values in `riskSignals` produce HTTP 400 `INVALID_REQUEST`; invalid provider output is logged and ignored.
+
+### 15.13 Tests
+
+| Test class | Coverage |
+|---|---|
+| `risk/RiskEvaluationEngineTest` (20) | All operators, enumerated numeric/string comparison, absent-factor fail-closed behaviour, malformed conditions, path eligibility, waiver resolution and effective required tokens. |
+| `risk/RiskPolicyEngineTest` (17) | Unchanged eligible levels, CAP walk-down/skip/floor rules, path conditions making a level ineligible, REDIRECT blocking, missing policy, null profile fail-closed, default action, downgrade not blocked. |
+| `risk/RiskProfileServiceTest` (12) | Request → provider → default precedence, enum canonicalisation, invalid/unknown/out-of-range input rejection, provider failure and invalid-provider-output resilience, request-only profile extraction. |
+| `RiskPolicyIntegrationTest` (18) | End-to-end `RISK_DEMO` flows: risk-factor catalog endpoints, capping (strong trust + untrusted device, risky caller), request-signal precedence, waiver completion, full `ELEVATED` flow, 403 escalation denial, 400 invalid inputs, status `riskProfile`, redirect policy, identification-only gating, and transfer fail-closed/signalled cases. |
+| `RiskPathPolicyIntegrationTest` (7) | `PATH_RISK` path selection (trusted → light path, risky/default → PIN path), cap when no path is eligible, terminal failure when no level is eligible, 403 on escalation to an ineligible path, and fallback switching skipping an ineligible path. |
+| `RiskDisambiguationIntegrationTest` (3) | Request signals survive multi-round disambiguation (including on the disambiguation prompt) and unlock `ELEVATED`; without device trust the resolved session is capped to `STANDARD`. |
+| `RiskStubDisabledIntegrationTest` (1) | With `ivr.risk.stub-enabled=false` and no provider, defaults fail closed (`TRUST_ID=RED`, `ANI_MATCH` absent) and the caller is capped. |
+| `service/BrandServiceValidationTest` (26 total, risk cases added) | Built-in requirement acceptance, unknown factor, out-of-domain enum, numeric operator on enum, numeric range, custom factor declaration/collision/missing type/default validation, waiver subset, path-condition validation, and level-determination risk conditions. |
+
+---
+
 > ⚠️ **Security Note — Token Values**
 > - Never log raw token values (PINs, OTPs, SSN digits). Log only `tokenType` and validation outcome.
 > - Raw token values are never persisted to the database — `collected_tokens` column is always stored as `null`. Values exist in memory only for the duration of a single request.
 > - Use HTTPS in production; token values are submitted via the API.
+
+## 16. Policy Studio
+
+### Navigation and workflow guidance
+
+The React workspace preserves the brand and request ID across configuration steps. Existing hash links to policy settings remain valid. Request links can also carry a discussion thread and the originating queue filters. Switching brands opens the destination overview and clears the previous request context. Recent editor links are scoped to the signed-in member and cleared on sign-out.
+
+`GET /api/policy-studio/requests` and `GET /api/policy-studio/brands/{brand}?request={id}` return shared action and next-step information, including `liveVersion`, `outdated`, `nextRole`, `nextActor`, `attentionReason` and an optional `blockingThread` or `pendingReaders`. The queue reads the live baseline once per brand without evaluating scenarios. Detail and decision endpoints evaluate policy, acceptance scenarios and conflicts. The server continues to enforce authorization and approval checks independently of navigation.
+
+Discussion events can include their thread identifier for direct links from activity and notifications. Older events open the request's discussion list. `POST /api/staff/seen/{id}?only=true` marks an individual notification read. The default operation still marks notifications through that event.
+
+Review derives its caller-behavior comparison from the selected policy snapshots. It matches verification paths by their stored IDs and uses path position for legacy paths without IDs. Scenario expectation changes have a separate comparison. Version history uses the release request ID to distinguish local installation from confirmed runtime availability. Checking runtime status refreshes confirmation evidence without publishing a new version.
+
+### 16.1 Decision evaluation and traceability
+
+`LevelSelectionRule` accepts an optional business `requirementId` and a list of
+`alternatives`. Each `ConditionGroup` contains customer `conditions` and
+`riskConditions`. Every predicate in a group must match. A rule matches if its original
+group or any alternative matches. The first matching rule wins. Rules with alternatives
+must have at least one predicate in each group, including the original. A rule without
+predicates or alternatives matches everyone. Studio flags such a rule before later rules.
+
+Stable `ruleId`, `pathId` and `waiverId` fields are optional, unique within a brand across
+all three types and independent of labels and order. A changed reference can fail a test
+even when the achieved level stays the same. Requirement IDs can be shared across cases.
+
+`PolicyScenarioRunner` starts with one matched party. Inputs include active status,
+primary number match, attributes, risk signals, requested level, customer preferences
+and synthetic failure counts (0–100 per token type). It reuses level selection, signal
+normalization, risk evaluation, path selection, waiver and slot logic. Identification-only
+and IVR-supplied targets are supported. The runner simulates prompt success, retries
+and fallback in memory. It makes no provider calls and writes no IVR session. Use the
+authentication API to test real verification, disambiguation, transfers and escalation.
+
+Each scenario has a unique ID, title, optional requirement ID and independent expected
+outcome. The equality check covers selected level, effective target, ordered prompts,
+achieved level, status, rule ID, final path ID and waiver IDs. A blocked selection can
+have a null effective target. Results include resolved signals, their sources, selection
+reason, unmet requirements and final path description. Synthetic inputs are persisted.
+Never use sensitive data or token values in scenarios or notes.
+
+### 16.2 Staff and policy API
+
+Staff requests use the same-origin HTTP session and send `X-IVR-Studio: 1` for writes.
+Unauthenticated requests receive 401, disallowed actions 403, invalid input 400 and
+stale revision conflicts 409. The separate `/ivr/authenticate` contract is unchanged.
+
+| Route | Use |
+|---|---|
+| GET `/api/staff/session` | Current member, environment and setup flags |
+| POST `/api/staff/setup` | First administrator with name, email, password and configured setup key |
+| POST `/api/staff/register` | Request business access with name, email, password, department, reason and brands array |
+| POST `/api/staff/login` | Email and password, optional verification code or `resend`. Rejected applicants can supply a new reason and brands |
+| POST `/api/staff/logout` | End staff session |
+| GET `/api/staff/users` | All accounts for administrators or pending applicants for delegated developers |
+| POST `/api/staff/users/{operation}` | approve, reject, update, enable or disable using email, role, brands, delegate, verified and note |
+| GET `/api/staff/activity` | Accessible events. Add `?inbox=true` for personal notifications |
+| POST `/api/staff/seen/{id}` | Mark notifications through that event read |
+| GET `/api/policy-studio/requests` | Accessible change requests, owners, priority, status and allowed actions |
+| GET `/api/policy-studio/brands` | Assigned live brands and new drafts |
+| POST `/api/policy-studio/brands` | Create an onboarding request with policy and optional scenarios |
+| GET `/api/policy-studio/brands/{brand}` | Published workspace or pre-upgrade draft. Add `?request=CR-…` for a proposal with actions, threads, comparisons and event history |
+| POST `/api/policy-studio/brands/{brand}/{action}` | START creates an independent request. RESTORE takes a published version number. Other actions require `?request=CR-…` and the current request revision |
+| GET `/api/policy-studio/risk-demo` | Packaged synthetic review for staff with RISK_DEMO access |
+
+Each change response includes the updated workspace. Use its integer `revision` for
+the next action. Send `policy` and `scenarios` on SAVE. DETAILS sets title and priority.
+ASSIGN takes a reviewer email in `assignee`. COMMENT takes a note with optional
+context and blocking flag, or a thread ID plus reply. An empty note with a thread ID
+toggles resolution. SEEN marks a personal review point. RETURN, REVISE, WITHDRAW
+and REJECT require a decision note. REOPEN and REBASE preserve the history.
+The server derives the actor from the session and checks permissions for every action.
+
+### 16.3 Identity, requests and decisions
+
+`studio_user` stores normalized email, salted PBKDF2-HMAC-SHA256 password hash,
+department, requested or granted brands, role, registration status and delegation.
+Verification is optional through Spring Mail. Setup is limited to the first account
+using a configured key or direct loopback when no key is set. Session identity and
+account generation are rechecked on every staff request. Account changes invalidate
+prior sessions. Business scope is assigned brands plus newly created brands.
+Developers and administrators operate across brands. Only administrators assign
+staff roles or modify transfer policies. A delegated developer can review pending
+business registrations. No client-supplied reviewer name is trusted.
+
+`studio_request` contains a JSON proposal per request. An optimistic revision guards
+updates. A content revision references the last saved policy and scenario snapshot.
+Each transaction appends an attributed `studio_event` and creates `studio_notice`
+rows for eligible recipients on workflow actions. `studio_seen` holds personal
+comparison points. Requests retain rejected, withdrawn and reopened events.
+Snapshots are append-only through the service. Protect database access and backups
+separately. Mentions use work email within a brand discussion. Never use customer
+credentials or sensitive data in notes.
+
+| Transition | Authorization and effect |
+|---|---|
+| DRAFT or CHANGES_REQUESTED → SUBMITTED | Business owner submits a validated policy and passing scenarios, recording business agreement |
+| SUBMITTED → IN_REVIEW | Technical reviewer claims the request |
+| IN_REVIEW → BUSINESS_REVIEW | Reviewer proposes changes. Technical authors also submit directly here |
+| BUSINESS_REVIEW → VALIDATION | Independent business user or administrator accepts the content revision |
+| IN_REVIEW or VALIDATION → APPROVED | Technical sign-off requires a different person from the business signer and the last policy editor |
+| APPROVED → ACTIVATING → LIVE or VERIFYING | Technical operator checks approvals, account access, environment, scenarios, validators, lookup bindings and unresolved discussions |
+| FAILED → ACTIVATING | Retry after investigating the runtime state |
+| VERIFYING → LIVE | Technical reviewer confirms the configured readers |
+
+RETURN requests author changes. REVISE requests technical changes. A policy or
+scenario save invalidates prior approvals. Opening a blocking discussion after approval
+requires fresh technical approval. Stale baselines require an explicit owner rebase
+and another review. Rebase retains the proposal for manual reconciliation. The editor
+compares saved revisions and reruns the current and published scenarios. Regressions
+against replaced expectations are advisory. Current expectations must pass.
+
+### 16.4 Persistence and publication
+
+`policy_workspace` retains published versions, legacy drafts and release activity.
+A new request can start from a legacy draft or a published version. The publisher
+persists an intent before atomic replacement of the brand file, updates the registry
+and records the request ID on the version. Interrupted publications are reconciled
+against the registry and version history. Back up the database and brand files together.
+
+### 16.5 Runtime confirmation
+
+One Studio publisher per environment owns the SQLite database and writes external
+brand files. New calls use the published configuration immediately on that instance.
+Existing sessions retain their starting policy. The publisher verifies the installed
+file and the runtime registry. For additional readers, mount the same trusted
+brand directory, configure the same environment name and set a unique
+`STUDIO_READER_ID` on each runtime. List these IDs in `STUDIO_EXPECTED_READERS`
+on the publisher. Readers disable staff APIs and poll every five seconds. They
+write per-node receipts in `.studio-readers`. Use synchronized clocks and grant
+readers write access to the receipt directory. The publisher checks environment,
+policy digest and a receipt timestamp after publication and less than 30 seconds
+old. Use **Verify runtime confirmations** to finish a pending deployment. While
+confirmation is pending the publisher is already serving the release. Investigate
+missing readers before activating another change. This is a shared-filesystem
+deployment model with one writer. It does not provide atomic cutover across nodes.
+
+New and transferred sessions store their starting `BrandAuthConfig` in
+`ivr_session.policy_snapshot`. `BrandRulesRegistry.forSession` uses this snapshot for
+subsequent authentication and validation. Older rows without a snapshot use the
+current registry. The startup migration adds the nullable column and workspace table.
+
+## Contributor reference for Studio and runtime decisions
+
+See the [architecture map](docs/ARCHITECTURE.md), [worked caller example](docs/AUTHENTICATION_FLOW.md) and [review flow](docs/POLICY_WORKFLOW.md). The refactor retains the endpoint paths, action strings, JSON property names and SQLite tables.
+
+### Request contract and command sequence
+
+`PolicyStudioController` delegates to `Workflow`. The baseline workspace and release versions remain in `PolicyWorkspaceService`. Its separate `change` method is retained for workspace compatibility tests. Current Studio requests enter `Workflow.start` or `Workflow.change`.
+
+`RequestStatus` and `ReviewAction` serialize with their original uppercase names. `RequestRow` and `ReviewResponse.Detail` flatten `NextStep` using Jackson. Details also flatten `PolicyWorkspaceService.Review`. The nested `request` is a Proposal. The envelope holds actions, blocked, outdated, liveVersion, nextRole, nextActor and attentionReason. A blocking discussion can add blockingThread. VERIFYING can add pendingReaders. The plain brand preview omits request-specific fields. A future state unfamiliar to the UI disables editing and decision actions. Older documents missing optional lists use their initialized defaults.
+
+`ReviewEligibilityPolicy.decide` computes actions and next responsibility for the queue, detail and commands. `ChangeRequestMapper` attaches evidence such as missing readers. Workflow validates the request revision and baseline before a transition. `ReviewReadinessService` evaluates the draft, required and backup token support, scenario expectations and blocking discussions. Eligibility does not guarantee readiness.
+
+| From | Action and actor | Result |
+|---|---|---|
+| DRAFT or CHANGES_REQUESTED | Owner submits | SUBMITTED for a business author, BUSINESS_REVIEW for a technical author |
+| SUBMITTED | Eligible developer claims | IN_REVIEW with assignee |
+| IN_REVIEW | Independent reviewer approves unchanged business submission | APPROVED |
+| IN_REVIEW | Developer saves edits then proposes | Both previous sign-offs cleared on save, then BUSINESS_REVIEW |
+| BUSINESS_REVIEW | Eligible business member or admin accepts | VALIDATION |
+| VALIDATION | Technical reviewer other than business signer or editor approves | APPROVED |
+| SUBMITTED, IN_REVIEW or VALIDATION | Eligible reviewer returns with reason | CHANGES_REQUESTED |
+| APPROVED or FAILED | Unresolved blocking discussion added | VALIDATION with technical approval cleared |
+| APPROVED or FAILED | Eligible operator publishes | ACTIVATING followed by LIVE, VERIFYING or FAILED |
+| VERIFYING | Technical member confirms all configured receipts | LIVE without reinstalling |
+| REJECTED or WITHDRAWN | Owner reopens | DRAFT |
+
+`WorkflowTransitionPolicy` applies ordinary review decisions. `ProposalStore.record` uses the previous revision for conditional updates and journals the change. `ReviewDiscussion` handles replies and blockers. `PolicyActivationService` records activation intent before installation, checks file and registry agreement, then records the outcome. Reading an interrupted ACTIVATING request reconciles it against the installed request ID, policy and reader evidence. The single publisher and session snapshot constraints above still apply.
+
+### Validation and policy editing
+
+`BrandService` coordinates the registry and exposes the original validation API. `BrandConfigRepository` performs file operations and `BrandImportService` handles JSON conversion. `BrandConfigValidator` preserves first-error order across brand ID, paths and levels, level selection, risk policy and policy IDs. `LevelRuleValidator`, `LevelSelectionValidator`, `RiskPolicyValidator` and `RiskConditionValidator` own those detailed constraints. `ValidationResult.section` is internal and excluded from JSON.
+
+`PreferenceFilter.capDerivedLevel` and `promptForSlot` are shared by runtime and preview. Escalation, live retries, session storage, provider resolution and synthetic failures retain separate responsibilities. `AuthPolicyApplier` resolves the profile at party resolution and `AuthEngine` evaluates progress under the session policy.
+
+The console stores shared types and pure edits under `src/main/ui/src/domain`. `useWorkspace` serializes requests. A SAVE acknowledges only its submitted snapshot. Later edits stay pending. The draft history is local and bounded. The checklist derives step status and recommendations. URL handling and dashboard refresh are separate hooks in `app`. `services/api/staff.ts` handles Studio transport.
+
+The [shared examples](src/test/resources/review-examples.json) connect Java eligibility tests with UI queue tests. [WorkflowDecisionTest](src/test/java/com/yourco/ivr/studio/WorkflowDecisionTest.java) covers isolated state transitions and [CollaborationIntegrationTest](src/test/java/com/yourco/ivr/CollaborationIntegrationTest.java) covers the HTTP journey.

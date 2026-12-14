@@ -8,9 +8,8 @@ import com.yourco.ivr.domain.*;
 import com.yourco.ivr.domain.config.BrandAuthConfig;
 import com.yourco.ivr.domain.config.TransferPolicy;
 import com.yourco.ivr.engine.AuthEngine;
+import com.yourco.ivr.engine.AuthPolicyApplier;
 import com.yourco.ivr.engine.DisambiguationEngine;
-import com.yourco.ivr.engine.LevelDeterminationEngine;
-import com.yourco.ivr.engine.LevelDeterminationEngine.DeterminationResult;
 import com.yourco.ivr.exception.TransferNotAllowedException;
 import com.yourco.ivr.exception.UnknownCallerException;
 import com.yourco.ivr.partylookup.PartyLookupProvider;
@@ -18,6 +17,7 @@ import com.yourco.ivr.preference.CustomerPreferenceProvider;
 import com.yourco.ivr.registry.BrandRulesRegistry;
 import com.yourco.ivr.registry.TransferPoliciesRegistry;
 import com.yourco.ivr.repository.SessionRepository;
+import com.yourco.ivr.risk.RiskProfileService;
 import org.springframework.stereotype.Service;
 
 import java.time.Instant;
@@ -25,8 +25,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-
-import static com.yourco.ivr.engine.response.ProcessingLog.add;
 
 /**
  * Application-layer orchestrator for the IVR authentication lifecycle.
@@ -57,14 +55,17 @@ public class AuthenticateService {
     private final PartyLookupProvider partyLookup;
     private final CustomerPreferenceProvider preferenceProvider;
     private final DisambiguationEngine disambiguationEngine;
-    private final LevelDeterminationEngine levelDeterminationEngine;
+    private final AuthPolicyApplier authPolicyApplier;
+    private final RiskProfileService riskProfileService;
+
     public AuthenticateService(AuthEngine engine, SessionRepository sessionRepo,
                                BrandRulesRegistry rulesRegistry,
                                TransferPoliciesRegistry transferRegistry,
                                PartyLookupProvider partyLookup,
                                CustomerPreferenceProvider preferenceProvider,
                                DisambiguationEngine disambiguationEngine,
-                               LevelDeterminationEngine levelDeterminationEngine) {
+                               AuthPolicyApplier authPolicyApplier,
+                               RiskProfileService riskProfileService) {
         this.engine = engine;
         this.sessionRepo = sessionRepo;
         this.rulesRegistry = rulesRegistry;
@@ -72,7 +73,8 @@ public class AuthenticateService {
         this.partyLookup = partyLookup;
         this.preferenceProvider = preferenceProvider;
         this.disambiguationEngine = disambiguationEngine;
-        this.levelDeterminationEngine = levelDeterminationEngine;
+        this.authPolicyApplier = authPolicyApplier;
+        this.riskProfileService = riskProfileService;
     }
 
     /**
@@ -107,6 +109,7 @@ public class AuthenticateService {
         IvrSession session = new IvrSession();
         session.setSessionId(UUID.randomUUID().toString());
         session.setBrandId(req.getBrandId());
+        session.setPolicySnapshot(config);
         session.setCallerId(req.getCallerId());
         session.setCurrentLevel(AuthLevel.NONE);
         session.setTargetLevel(req.getTargetLevel() != null ? req.getTargetLevel() : AuthLevel.NONE);
@@ -128,6 +131,9 @@ public class AuthenticateService {
         session.setPhase(parties.size() > 1
             ? SessionPhase.DISAMBIGUATION : SessionPhase.AUTHENTICATING);
         session.setCandidateParties(parties);
+        // Persist request-supplied risk signals now so they survive a multi-round
+        // disambiguation and are re-applied once the party (and provider signals) are known.
+        session.setRiskProfile(riskProfileService.requestSignalsOnly(config, req.getRiskSignals()));
         sessionRepo.save(session);
 
         if (parties.size() > 1) {
@@ -157,7 +163,7 @@ public class AuthenticateService {
     private AuthenticateResponse proceedAfterPartyResolved(IvrSession session, BrandAuthConfig config,
                                                            StartAuthenticateRequest req) {
         List<ProcessingEvent> procLog = new ArrayList<>();
-        applyLevelDetermination(session, config, procLog);
+        authPolicyApplier.applyOnPartyResolved(session, config, req.getRiskSignals(), procLog);
 
         boolean consumeInitialTokens = config.isIdentificationOnly()
             ? hasNoneRule(config) && hasInitialTokens(req)
@@ -171,43 +177,6 @@ public class AuthenticateService {
             response.setProcessingLog(procLog);
         }
         return response;
-    }
-
-    /**
-     * Applies the brand's declarative level-determination rules once the caller's party is
-     * resolved. Overrides the session's target level (and any caller-supplied one) with the
-     * derived level, clamped to the customer's {@code maxAllowedLevel} preference, and records
-     * a human-readable reason in the processing log. No-op for identification-only brands
-     * (always NONE) and for brands without a {@code levelDetermination} section (legacy
-     * caller-supplied target level is kept).
-     */
-    private void applyLevelDetermination(IvrSession session, BrandAuthConfig config,
-                                         List<ProcessingEvent> procLog) {
-        if (config.isIdentificationOnly() || config.getLevelDetermination() == null) {
-            return;
-        }
-
-        DeterminationResult determination =
-            levelDeterminationEngine.determine(config, session.getMatchedParty());
-        if (determination == null) {
-            return;
-        }
-
-        AuthLevel derived = determination.getLevel();
-        String note = "";
-        CustomerPreference prefs = session.getCustomerPreferences();
-        if (prefs != null && prefs.getMaxAllowedLevel() != null
-                && derived.isHigherThan(prefs.getMaxAllowedLevel())) {
-            derived = prefs.getMaxAllowedLevel();
-            // Deliberately no level value here — the customer's preference cap is
-            // caller-visible via the processing log and should not reveal it.
-            note = " (capped by customer preference)";
-        }
-
-        session.setTargetLevel(derived);
-        sessionRepo.save(session);
-        add(procLog, "INFO",
-            "Level determined: " + derived + " — " + determination.getReason() + note);
     }
 
     /** True if the brand defines NONE-level rules (identification-token collection). */
@@ -296,6 +265,7 @@ public class AuthenticateService {
         IvrSession session = new IvrSession();
         session.setSessionId(UUID.randomUUID().toString());
         session.setBrandId(req.getBrandId());
+        session.setPolicySnapshot(config);
         session.setCallerId(req.getCallerId());
         session.setCurrentLevel(transferredLevel);
         session.setTargetLevel(req.getTargetLevel());
@@ -303,6 +273,10 @@ public class AuthenticateService {
         session.setTransferredFrom(req.getSourceSystemId());
         session.setCreatedAt(Instant.now());
         session.setLastActivityAt(Instant.now());
+
+        // Risk context for a transferred call: no party lookup runs, so only request-supplied
+        // signals and brand defaults are available (TRUST_ID defaults to RED — fail-closed).
+        session.setRiskProfile(riskProfileService.resolve(config, session, req.getRiskSignals()));
 
         // 6. Hand off to engine to populate tokens and evaluate
         return engine.transferSession(session, config, honoredTokens);

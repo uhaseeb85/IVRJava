@@ -28,10 +28,10 @@ public class AuthenticateController {
         this.authenticateService = authenticateService;
     }
 
-    @Operation(summary = "Unified authentication action", description = "Handles all authentication actions. Discriminated by payload fields: no sessionId + no sourceSystemId = START, no sessionId + sourceSystemId = TRANSFER, sessionId + tokenType = TOKEN, sessionId + no tokenType + targetLevel = ESCALATE")
+    @Operation(summary = "Unified authentication action", description = "Handles all authentication actions. Discriminated by payload fields: no sessionId + no sourceSystemId = START, no sessionId + sourceSystemId = TRANSFER, sessionId + tokenType = TOKEN, sessionId + no tokenType + targetLevel = ESCALATE. START and TRANSFER accept optional riskSignals; every response includes the resolved riskProfile.")
     @ApiResponse(responseCode = "200", description = "Action processed")
-    @ApiResponse(responseCode = "400", description = "Invalid request, unknown brand, or unknown caller")
-    @ApiResponse(responseCode = "403", description = "Transfer source not allowed or disabled")
+    @ApiResponse(responseCode = "400", description = "Invalid request, unknown brand, unknown caller, or invalid risk signal")
+    @ApiResponse(responseCode = "403", description = "Transfer source not allowed, or escalation blocked by the brand risk policy")
     @ApiResponse(responseCode = "404", description = "Session not found")
     @PostMapping
     public ResponseEntity<AuthenticateResponse> handle(@Valid @RequestBody AuthenticateRequest req) {

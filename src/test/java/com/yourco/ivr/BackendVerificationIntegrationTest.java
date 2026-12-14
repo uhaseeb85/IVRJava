@@ -69,7 +69,6 @@ class BackendVerificationIntegrationTest {
 
     private void registerBrand(String brandId) {
         TokenPath path = new TokenPath();
-        path.setPathIndex(0);
         path.setDescription("Account lookup");
         path.setRequiredTokens(Collections.singletonList(TokenType.ACCOUNT_NUMBER));
 

@@ -58,4 +58,18 @@ public class BrandAuthConfig {
      * @see LevelDeterminationConfig
      */
     private LevelDeterminationConfig levelDetermination;
+
+    /**
+     * Optional risk policy: how to react when a level's {@code riskRequirements} are unmet,
+     * plus any brand-specific risk factors beyond the built-in {@code TRUST_ID},
+     * {@code SLX_SCORE} and {@code ANI_MATCH}.
+     *
+     * <p>Brands that omit this section can still use the built-in factors in level
+     * requirements and waivers; the default reaction is to cap the level.
+     *
+     * @see RiskPolicyConfig
+     * @see LevelRule#getRiskRequirements()
+     * @see TokenPath#getRiskWaivers()
+     */
+    private RiskPolicyConfig risk;
 }

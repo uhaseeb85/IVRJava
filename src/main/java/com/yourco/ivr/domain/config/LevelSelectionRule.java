@@ -1,5 +1,6 @@
 package com.yourco.ivr.domain.config;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.yourco.ivr.domain.AuthLevel;
 import lombok.Data;
 
@@ -23,6 +24,23 @@ import java.util.List;
  */
 @Data
 public class LevelSelectionRule {
+    /** Optional stable identifier for scenario expectations and decision explanations. */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String ruleId;
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String requirementId;
+
+    /** Each alternative is another complete AND group. The first matching group wins. */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private List<ConditionGroup> alternatives;
+
+    @Data
+    public static class ConditionGroup {
+        private List<LevelCondition> conditions;
+        private List<RiskCondition> riskConditions;
+    }
+
     /** Human-readable label for the rule, surfaced in the processing log when it matches. */
     private String description;
 
@@ -31,4 +49,15 @@ public class LevelSelectionRule {
 
     /** Ordered predicates; all must pass for the rule to match. Empty list = always match. */
     private List<LevelCondition> conditions;
+
+    /**
+     * Optional risk predicates, ANDed with {@link #conditions}. Use this to route callers to a
+     * level based on trust signals, e.g. select {@code ELEVATED} only for
+     * {@code TRUST_ID = GREEN} and {@code SLX_SCORE >= 3}.
+     *
+     * <p>Null/empty means risk does not participate in this rule.
+     *
+     * @see com.yourco.ivr.domain.config.RiskCondition
+     */
+    private List<RiskCondition> riskConditions;
 }

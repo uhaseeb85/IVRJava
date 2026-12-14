@@ -80,6 +80,7 @@ src/main/java/com/yourco/ivr/
 ├── validator/              # TokenValidator interface + 7 stub implementations
 ├── partylookup/            # PartyLookupProvider interface + StubPartyLookupProvider
 ├── preference/             # CustomerPreferenceProvider interface + stub
+├── risk/                   # RiskFactorCatalog, RiskProfileService, RiskEvaluationEngine, RiskPolicyEngine
 └── exception/              # Custom RuntimeException subclasses
 
 src/main/ui/src/            # React admin console
@@ -144,6 +145,9 @@ AuthenticateController → AuthenticateService
 3. **New unit/integration tests are required for every new feature or engine behavior change.** Tests live in `src/test/java/com/yourco/ivr/`.
 4. **Keep docs in sync** — `README.md` and `IVR_Auth_Engine_Technical_Spec.md` must be updated when endpoints, config structure, or engine behavior changes.
 5. **Validate brand configs** before saving via `BrandService.validate()`. Never bypass this by calling `registry.register()` directly from outside the service.
+6. **Token order is policy.** `requiredTokens` is the order the IVR offers prompts; do not re-sort it (`promptOrder()` only removes duplicates).
+7. **Risk requirements are `RiskConditionGroup`s** (`match: ALL | ANY`, nested `groups`). Keep the legacy flat-array form readable and preserve it on write for simple AND groups.
+8. **Discarding a draft is destructive.** `DISCARD` is owner-only on `DRAFT`/`CHANGES_REQUESTED`, journals an audit event, and removes an unpublished brand's workspace row. Do not reuse it for anything else.
 ---
 
 ## Testing
@@ -155,7 +159,7 @@ mvn test                          # run everything
 mvn test -Dtest=IvrAuthIntegrationTest    # single class
 ```
 
-The stub implementations (`StubPartyLookupProvider`, `StubCustomerPreferenceProvider`) return hardcoded data — see these stubs to understand what test scenarios assume about parties and preferences.
+The stub implementations (`StubPartyLookupProvider`, `StubCustomerPreferenceProvider`, `StubRiskSignalProvider`) return hardcoded data — see these stubs to understand what test scenarios assume about parties, preferences, and risk attributes.
 
 ---
 

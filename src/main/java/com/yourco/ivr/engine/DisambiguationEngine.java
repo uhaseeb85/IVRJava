@@ -254,6 +254,8 @@ public class DisambiguationEngine {
             .prompt(prompt)
             .matchedPartyId(session.getMatchedParty() != null
                 ? session.getMatchedParty().getPartyId() : null)
+            .riskProfile(session.getRiskProfile() != null
+                ? session.getRiskProfile().asMap() : null)
             .build();
     }
 }

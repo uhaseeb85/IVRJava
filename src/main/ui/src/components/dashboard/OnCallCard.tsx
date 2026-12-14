@@ -8,13 +8,26 @@ import { TOKEN_DEFAULTS, tokenLabel } from '../../lib/ivrMeta'
 import type { SessionRecord } from '../../lib/sessions'
 import LevelLadder from '../LevelLadder'
 
+// Colour tone for a resolved risk value, so a low-trust signal reads as a warning
+// and a strong one as reassuring. Anything unrecognised stays neutral (sky).
+function riskChipTone(value: string): string {
+  const v = value.toUpperCase()
+  if (['RED', 'NO_MATCH', 'LOW', 'FALSE'].includes(v)) {
+    return 'border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/20 text-red-700 dark:text-red-300'
+  }
+  if (['GREEN', 'MATCH', 'HIGH', 'TRUE'].includes(v)) {
+    return 'border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-700 dark:text-emerald-300'
+  }
+  return 'border-sky-200 dark:border-sky-800 bg-sky-50 dark:bg-sky-900/20 text-sky-700 dark:text-sky-300'
+}
+
 // Stage 2 — "On the call": progress ladder, the spoken prompt, token entry with
 // backup alternatives and retry warning, and the three terminal states
 // (identified / authenticated / redirected-or-failed).
 export default function OnCallCard({
   session, response, form, setForm, loading, idOnly,
   currentStatus, currentLevel, sessionActive, identified, higherLevels,
-  activeToken, alternatives, onSubmitToken, onEscalate, onReset,
+  activeToken, alternatives, riskProfile, onSubmitToken, onEscalate, onReset,
 }: {
   session: SessionRecord
   response: Record<string, unknown> | null
@@ -29,16 +42,38 @@ export default function OnCallCard({
   higherLevels: string[]
   activeToken: string
   alternatives: string[]
+  riskProfile: Record<string, string> | null
   onSubmitToken: () => void
   onEscalate: (level: string) => void
   onReset: () => void
 }) {
+  const riskEntries = Object.entries(riskProfile ?? {}).filter(([, v]) => v != null && String(v) !== '')
+
   return (
     <div className="bg-white dark:bg-slate-800 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm p-6 space-y-5">
       {/* Progress ladder (authentication brands only) */}
       {!idOnly && (
         <div className="flex items-center justify-between gap-4">
           <LevelLadder current={currentLevel} target={session.targetLevel} />
+        </div>
+      )}
+
+      {/* Resolved risk profile — updates as responses arrive and survives token steps */}
+      {riskEntries.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Risk</span>
+          {riskEntries.map(([code, value]) => (
+            <span
+              key={code}
+              className={cn(
+                'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold',
+                riskChipTone(value)
+              )}
+            >
+              <span className="font-mono text-[9px] tracking-wide opacity-70">{code}=</span>
+              <span>{value}</span>
+            </span>
+          ))}
         </div>
       )}
 
@@ -69,7 +104,7 @@ export default function OnCallCard({
                 placeholder={TOKEN_DEFAULTS[activeToken] ?? ''}
                 value={form.tokenValue || ''}
                 onChange={e => setForm(f => ({ ...f, tokenValue: e.target.value }))}
-                onKeyDown={e => e.key === 'Enter' && onSubmitToken()}
+                onKeyDown={e => e.key === 'Enter' && !e.ctrlKey && !e.metaKey && !loading && onSubmitToken()}
               />
               <button
                 onClick={onSubmitToken}

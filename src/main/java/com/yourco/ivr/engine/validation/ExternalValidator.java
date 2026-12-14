@@ -67,7 +67,7 @@ public class ExternalValidator {
         }
 
         // Party-field verification (identification-only brands)
-        BrandAuthConfig config = rulesRegistry.get(session.getBrandId());
+        BrandAuthConfig config = rulesRegistry.forSession(session);
         if (config.isIdentificationOnly()) {
             ValidationResult partyResult = verifyAgainstParty(session, tokenType, tokenValue);
             if (!partyResult.isValid()) {

@@ -11,6 +11,12 @@ export const TOKENS = [
   'ACCOUNT_NUMBER', 'PIN', 'OTP', 'SSN_LAST4', 'VOICE_PRINT', 'DATE_OF_BIRTH', 'CARD_LAST4',
 ] as const
 
+// The engine honours the order tokens are configured in, so this helper only removes duplicates
+// while keeping the author's order.
+export function promptOrder(tokens: readonly (typeof TOKENS)[number][]) {
+  return tokens.filter((token, index) => tokens.indexOf(token) === index)
+}
+
 // Session statuses shown in the Active Sessions admin page (mirrors the SessionStatus enum).
 export const STATUSES = ['COLLECTING', 'AUTHENTICATED', 'FAILED', 'REDIRECT_TO_AGENT', 'EXPIRED'] as const
 
@@ -39,13 +45,26 @@ const TOKEN_LABEL: Record<string, string> = {
 
 // A few sample caller numbers. The stub party lookup accepts ANY number, so
 // these are just convenient starting points. The last two resolve to special
-// stub parties (PREMIUM / inactive) that exercise levelDetermination rules.
-export const SAMPLE_CALLERS: { ani: string; label: string }[] = [
+// stub parties (PREMIUM / inactive) that exercise levelDetermination rules; the
+// final two carry stub risk signals (high-trust / high-risk) so the Risk signals
+// controls can be exercised without typing values by hand.
+export interface SampleCaller {
+  ani: string
+  label: string
+  /** Short tag shown beside the number in the test console (risk demo callers only). */
+  hint?: string
+  /** Colour tone for the hint tag. */
+  tone?: 'trust' | 'risk'
+}
+
+export const SAMPLE_CALLERS: SampleCaller[] = [
   { ani: '5551234567', label: 'Standard caller' },
   { ani: '5557654321', label: 'Backup-token caller' },
   { ani: '5551112222', label: 'Fallback-path caller' },
   { ani: '5550000123', label: 'Premium caller' },
   { ani: '5550000999', label: 'Inactive caller' },
+  { ani: '5550000200', label: 'High-trust caller (GREEN trust, SLX 5)', hint: 'high-trust', tone: 'trust' },
+  { ani: '5550000300', label: 'High-risk caller (RED trust, SLX -4)', hint: 'high-risk', tone: 'risk' },
 ]
 
 export function tokenLabel(t?: string | null): string {

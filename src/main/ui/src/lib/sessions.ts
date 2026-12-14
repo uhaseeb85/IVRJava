@@ -18,6 +18,8 @@ export interface SessionRecord {
   targetLevel: string
   startedAt: string
   finalStatus: string
+  /** Risk signals resolved for the session, so chips survive a restore (optional). */
+  riskProfile?: Record<string, string> | null
   steps: SessionStep[]
 }
 
@@ -34,6 +36,10 @@ export function upsertSession(s: SessionRecord): void {
   localStorage.setItem(KEY, JSON.stringify(all.slice(0, 200)))
 }
 
-export function clearSessions(): void {
+export function clearSessions(brandId?: string): void {
+  if (brandId) {
+    localStorage.setItem(KEY, JSON.stringify(loadSessions().filter(session => session.brandId !== brandId)))
+    return
+  }
   localStorage.removeItem(KEY)
 }
