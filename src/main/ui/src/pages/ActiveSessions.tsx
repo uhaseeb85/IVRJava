@@ -149,10 +149,10 @@ export default function ActiveSessions() {
   }
 
   return (
-    <div className="flex flex-col min-h-full">
-      <div className="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 px-8 py-4 flex items-center justify-between gap-6 shrink-0">
+    <div className="workspace max-w-4xl">
+      <div className="page-heading">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Active Sessions</h1>
+          <h1>Active sessions</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
             {loading ? 'Loading…' : `${sessions.length} active session${sessions.length !== 1 ? 's' : ''}`}
           </p>
@@ -165,7 +165,7 @@ export default function ActiveSessions() {
         </button>
       </div>
 
-      <div className="flex-1 p-8 overflow-auto">
+      <div className="min-w-0">
         <div className="max-w-4xl mx-auto space-y-6">
           {/* Search */}
           <form onSubmit={handleSearch} className="flex flex-wrap items-end gap-3">

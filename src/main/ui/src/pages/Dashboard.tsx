@@ -13,12 +13,12 @@ import RecentSessionsList from '../components/dashboard/RecentSessionsList'
 // Test Console orchestrator: owns all session/form/UI state and the API
 // handlers, and composes the three stages (setup → on-call → dev details)
 // from components/dashboard/.
-export default function Dashboard() {
+export default function Dashboard({ initialBrand }: { initialBrand: string }) {
   const [session, setSession] = useState<SessionRecord | null>(null)
   const [response, setResponse] = useState<Record<string, unknown> | null>(null)
   const [error, setError] = useState('')
   const [errorBody, setErrorBody] = useState('')
-  const [form, setForm] = useState<Record<string, string>>({ callerId: SAMPLE_CALLERS[0].ani })
+  const [form, setForm] = useState<Record<string, string>>({ brandId: initialBrand, callerId: SAMPLE_CALLERS[0].ani })
   const [loading, setLoading] = useState(false)
   const [copied, setCopied] = useState(false)
   const [copiedId, setCopiedId] = useState(false)
@@ -40,7 +40,7 @@ export default function Dashboard() {
     setRecentSessions(all.slice(0, 5))
     getBrands()
       .then(brands => setStats(s => ({ ...s, brands })))
-      .catch(() => {})
+      .catch(() => setError('Could not load brands. Reload to try again.'))
   }, [])
 
   const post = useCallback(async (body: Record<string, unknown>): Promise<Record<string, unknown> | null> => {
@@ -252,7 +252,7 @@ export default function Dashboard() {
   const selectedBrand = stats.brands.find(b => b.brandId === form.brandId)
   const brandLevels = levelsForBrand(selectedBrand)
   const idOnly = !!selectedBrand?.identificationOnly
-  const canPlaceCall = !!form.brandId && !loading
+  const canPlaceCall = !!selectedBrand && !loading
 
   const acceptedTokens = (response?.acceptedTokens as string[] | undefined) ?? []
   const activeToken = form.tokenType || nextRequired || 'PIN'
@@ -266,16 +266,17 @@ export default function Dashboard() {
   const procLog = response?.processingLog as Array<{ level: string; message: string }> | undefined
 
   return (
-    <div className="flex flex-col min-h-full">
+    <div className="workspace max-w-3xl">
       {/* Page header */}
-      <div className="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 px-8 py-4 flex items-center gap-6 shrink-0">
+      <div className="page-heading">
         <div className="flex-1 min-w-0">
-          <p className="text-sm text-slate-500 dark:text-slate-400">Simulate a caller phoning in and getting verified — step by step</p>
+          <h1>Test a call</h1>
+          <p className="text-sm mt-1 text-slate-500 dark:text-slate-400">Start a session with the authentication engine and respond to each prompt.</p>
         </div>
 
         {/* Active session pill */}
         {session && (
-          <div className="flex items-center gap-3 pl-4 border-l border-slate-200 dark:border-slate-700">
+          <div className="flex items-center flex-wrap gap-3">
             <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-700 border border-slate-200 dark:border-slate-600 rounded-lg px-3 py-1.5">
               <span className="text-[10px] text-slate-400 dark:text-slate-500 font-bold uppercase tracking-wider">Call</span>
               <code className="text-xs font-mono text-indigo-600 dark:text-indigo-400">{session.id.slice(0, 10)}…</code>
@@ -295,7 +296,7 @@ export default function Dashboard() {
       </div>
 
       {/* Content */}
-      <div className="flex-1 p-8 overflow-auto">
+      <div className="min-w-0">
         <div className="max-w-3xl mx-auto space-y-5">
 
           {/* STAGE 1 — Who's calling? */}

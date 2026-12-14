@@ -1,129 +1,51 @@
 import { useEffect, useState, useRef } from 'react'
-import { Plus, Trash2, Shield, Search, Pencil, Layers, Download, Upload, Copy } from 'lucide-react'
+import Welcome from '../components/Welcome'
+import { linkTo } from '../lib/navigation'
+import { brandOverview } from '../lib/brandOverview'
+import { Plus, Trash2, Shield, Search, Pencil, ArrowRight, Route, Download, Upload, Copy } from 'lucide-react'
 import { cn } from '../lib/utils'
-import { getBrands, deleteBrand as apiDeleteBrand, cloneBrand, exportBrandJson, importBrandFromJson } from '../lib/api'
+import { type BrandSummary as Brand, getBrands, deleteBrand as apiDeleteBrand, cloneBrand, exportBrandJson, importBrandFromJson } from '../lib/api'
 import EmptyState from '../components/EmptyState'
 
-interface Brand {
-  brandId: string
-  levelRules?: Record<string, unknown>
+const levelColors: Record<string, string> = {
+  BASIC: 'bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-200',
+  STANDARD: 'bg-blue-50 text-blue-700 dark:bg-blue-500/20 dark:text-blue-200',
+  ELEVATED: 'bg-violet-50 text-violet-700 dark:bg-violet-500/20 dark:text-violet-200',
+  ADMIN: 'bg-orange-50 text-orange-800 dark:bg-orange-500/20 dark:text-orange-200',
+  'ID only': 'bg-teal-50 text-teal-800 dark:bg-teal-500/20 dark:text-teal-200',
 }
+const avatars = [
+  'bg-blue-100 text-blue-800', 'bg-violet-100 text-violet-800', 'bg-amber-100 text-amber-800',
+  'bg-teal-100 text-teal-800', 'bg-rose-100 text-rose-800',
+]
 
-const LEVEL_BADGE: Record<string, string> = {
-  BASIC:    'text-slate-700 bg-slate-100 border-slate-300',
-  STANDARD: 'text-blue-700 bg-blue-50 border-blue-200',
-  ELEVATED: 'text-violet-700 bg-violet-50 border-violet-200',
-  ADMIN:    'text-orange-700 bg-orange-50 border-orange-200',
-}
-
-function LevelBadge({ level }: { level: string }) {
-  return (
-    <span className={cn(
-      'inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-bold',
-      LEVEL_BADGE[level] ?? LEVEL_BADGE.BASIC
-    )}>
-      {level}
-    </span>
-  )
-}
-
-function BrandCard({ brand, onEdit, onDelete, onClone, onExport }: {
-  brand: Brand; onEdit: () => void; onDelete: () => void; onClone: () => void; onExport: () => void
-}) {
-  const levels = brand.levelRules ? Object.keys(brand.levelRules) : []
-  const totalPaths = brand.levelRules
-    ? Object.values(brand.levelRules as Record<string, { paths?: unknown[] }>)
-        .reduce((sum, rule) => sum + (rule?.paths?.length ?? 0), 0)
-    : 0
-
-  return (
-    <div
-      className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm hover:shadow-md hover:border-indigo-300 dark:hover:border-indigo-600 transition-all group cursor-pointer"
-      onClick={onEdit}
-    >
-      <div className="p-5">
-        {/* Card header */}
-        <div className="flex items-start justify-between mb-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 rounded-lg bg-indigo-100 dark:bg-indigo-900/50 flex items-center justify-center shrink-0">
-              <Shield size={16} className="text-indigo-600 dark:text-indigo-400" />
-            </div>
-            <div className="min-w-0">
-              <h3 className="font-bold text-slate-900 dark:text-slate-100 truncate">{brand.brandId}</h3>
-              <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">
-                {levels.length} level{levels.length !== 1 ? 's' : ''} · {totalPaths} path{totalPaths !== 1 ? 's' : ''}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-all">
-            <button
-              onClick={e => { e.stopPropagation(); onClone() }}
-              className="text-slate-400 hover:text-indigo-600 transition-colors p-1.5 rounded-lg hover:bg-indigo-50 dark:hover:bg-indigo-900/30"
-              title="Clone brand"
-            >
-              <Copy size={13} />
-            </button>
-            <button
-              onClick={e => { e.stopPropagation(); onExport() }}
-              className="text-slate-400 hover:text-emerald-600 transition-colors p-1.5 rounded-lg hover:bg-emerald-50 dark:hover:bg-emerald-900/30"
-              title="Export JSON"
-            >
-              <Download size={13} />
-            </button>
-            <button
-              onClick={e => { e.stopPropagation(); onDelete() }}
-              className="text-slate-400 hover:text-red-600 transition-colors p-1.5 rounded-lg hover:bg-red-50 dark:hover:bg-red-900/30"
-              title="Delete brand"
-            >
-              <Trash2 size={13} />
-            </button>
-          </div>
-        </div>
-
-        {/* Level badges */}
-        <div className="flex flex-wrap gap-1.5 mb-4 min-h-[24px]">
-          {levels.length > 0
-            ? levels.map(l => <LevelBadge key={l} level={l} />)
-            : <span className="text-xs text-slate-400 dark:text-slate-500 italic">No levels configured</span>
-          }
-        </div>
-
-        {/* Footer */}
-        <div className="pt-3 border-t border-slate-100 dark:border-slate-700 flex items-center justify-between">
-          <div className="flex items-center gap-1.5 text-xs text-slate-400 dark:text-slate-500">
-            <Layers size={11} />
-            {totalPaths} auth path{totalPaths !== 1 ? 's' : ''}
-          </div>
-          <span className="text-xs text-indigo-600 dark:text-indigo-400 font-semibold flex items-center gap-1 group-hover:underline">
-            <Pencil size={11} />Edit
-          </span>
-        </div>
-      </div>
+function BrandRow({ brand, actions }: { brand: Brand; actions?: React.ReactNode }) {
+  const { brandId } = brand
+  const { initials, levels, pathCount, riskCount } = brandOverview(brand)
+  const color = Array.from(brandId).reduce((sum, char) => sum + char.charCodeAt(0), 0) % avatars.length
+  return <li className="brand-row hover:bg-slate-50/70 dark:hover:bg-slate-700/40">
+    <a href={linkTo('editor', brandId)} className="flex items-center gap-3 font-semibold min-w-0 hover:text-indigo-600">
+      <span className={cn('rounded-lg grid place-items-center w-9 h-9 text-xs shrink-0', avatars[color])} aria-hidden="true">{initials}</span>
+      <span className="break-words min-w-0">{brandId}</span>
+    </a>
+    <div className="flex flex-wrap gap-1.5">
+      {levels.length ? levels.map(level =>
+        <span key={level} className={cn('rounded-md text-[11px] font-semibold px-2 py-1', levelColors[level] ?? levelColors.BASIC)}>
+          {level === 'ID only' ? level : level[0] + level.slice(1).toLowerCase()}
+        </span>) : <span className="text-slate-500">No levels</span>}
     </div>
-  )
-}
-
-function SkeletonCard() {
-  return (
-    <div className="bg-white rounded-xl border border-slate-200 p-5 animate-pulse">
-      <div className="flex items-center gap-3 mb-4">
-        <div className="w-9 h-9 rounded-lg bg-slate-200" />
-        <div className="space-y-1.5 flex-1">
-          <div className="h-4 w-28 bg-slate-200 rounded" />
-          <div className="h-3 w-20 bg-slate-100 rounded" />
-        </div>
-      </div>
-      <div className="flex gap-1.5 mb-4">
-        <div className="h-5 w-14 bg-slate-100 rounded-full" />
-        <div className="h-5 w-20 bg-slate-100 rounded-full" />
-      </div>
-      <div className="h-px bg-slate-100 mb-3" />
-      <div className="h-3 w-32 bg-slate-100 rounded" />
+    <div className="text-slate-600 dark:text-slate-300">{pathCount}<span className="row-label">{pathCount === 1 ? ' path' : ' paths'}</span></div>
+    <div className="text-slate-600 dark:text-slate-300">{riskCount}<span className="row-label">{riskCount === 1 ? ' risk signal' : ' risk signals'}</span></div>
+    <div className="flex flex-wrap items-center gap-2 sm:gap-4">
+      <a className="row-action" aria-label={'Edit ' + brandId} href={linkTo('editor', brandId)}><Pencil size={14}/>Edit</a>
+      {pathCount > 0 && <a className="row-action" aria-label={'Simulate ' + brandId} href={linkTo('path-simulator', brandId)}><Route size={15}/>Simulate</a>}
+      {actions}
     </div>
-  )
+  </li>
 }
 
-export default function Brands({ onEdit }: { onEdit: (b: Brand) => void }) {
+export default function Brands({ overview = false }: { overview?: boolean }) {
+  const cloneModal = useRef<HTMLDialogElement>(null)
   const [brands, setBrands] = useState<Brand[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -140,12 +62,17 @@ export default function Brands({ onEdit }: { onEdit: (b: Brand) => void }) {
 
   const load = async () => {
     setLoading(true)
-    try { setBrands(await getBrands()) }
+    setError('')
+    try { setBrands((await getBrands()).sort((a,b) => a.brandId.localeCompare(b.brandId))) }
     catch { setError('Failed to load brands — is the backend running?') }
     finally { setLoading(false) }
   }
 
   useEffect(() => { load() }, [])
+  useEffect(() => {
+    if (cloneDialog) cloneModal.current?.showModal()
+    else cloneModal.current?.close()
+  }, [cloneDialog])
 
   const deleteBrand = async (id: string) => {
     if (!confirm(`Delete brand "${id}"? This cannot be undone.`)) return
@@ -203,8 +130,11 @@ export default function Brands({ onEdit }: { onEdit: (b: Brand) => void }) {
     !search || b.brandId.toLowerCase().includes(search.toLowerCase())
   )
 
+  const Heading = overview ? 'h2' : 'h1'
+  const visible = overview && !search ? filtered.slice(0, 5) : filtered
+
   return (
-    <div className="flex flex-col min-h-full">
+    <div className="workspace">
       {toast && (
         <div className={cn(
           'fixed bottom-6 right-6 rounded-xl px-5 py-3 text-sm font-semibold shadow-xl z-50 transition-all',
@@ -215,16 +145,15 @@ export default function Brands({ onEdit }: { onEdit: (b: Brand) => void }) {
       )}
 
       {/* Clone dialog */}
-      {cloneDialog && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center" onClick={() => setCloneDialog(null)}>
-          <div className="bg-white dark:bg-slate-800 rounded-xl shadow-xl border border-slate-200 dark:border-slate-700 p-6 w-96 max-w-full mx-4" onClick={e => e.stopPropagation()}>
-            <h3 className="font-bold text-slate-900 dark:text-slate-100 mb-1">Clone Brand</h3>
+      <dialog ref={cloneModal} aria-labelledby="clone-title" onCancel={() => setCloneDialog(null)}
+        className="surface text-inherit p-6 w-96 max-w-[92%] backdrop:bg-black/50">
+            <h3 id="clone-title" className="font-bold mb-1">Clone brand</h3>
             <p className="text-sm text-slate-500 dark:text-slate-400 mb-4">
               Create a copy of <span className="font-semibold text-slate-700 dark:text-slate-300">{cloneDialog}</span> with a new ID:
             </p>
             <input
               className="w-full rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 px-3 py-2.5 text-sm dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 mb-4"
-              placeholder="e.g. BRAND_C"
+              aria-label="New brand ID" placeholder="e.g. BRAND_C"
               value={cloneName}
               autoFocus
               onChange={e => setCloneName(e.target.value)}
@@ -245,9 +174,7 @@ export default function Brands({ onEdit }: { onEdit: (b: Brand) => void }) {
                 Clone
               </button>
             </div>
-          </div>
-        </div>
-      )}
+      </dialog>
 
       {/* Hidden file input for import */}
       <input
@@ -258,85 +185,56 @@ export default function Brands({ onEdit }: { onEdit: (b: Brand) => void }) {
         onChange={handleImport}
       />
 
-      {/* Header */}
-      <div className="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 px-8 py-4 flex items-center justify-between gap-6 shrink-0">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Brands</h1>
-          <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            {loading ? 'Loading…' : `${brands.length} brand${brands.length !== 1 ? 's' : ''} configured`}
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            className="inline-flex items-center gap-2 rounded-lg border border-slate-300 dark:border-slate-600 px-4 py-2.5 text-sm font-bold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors"
-          >
-            <Upload size={15} />Import
-          </button>
-          <button
-            onClick={() => onEdit({ brandId: '', levelRules: {} })}
-            className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-indigo-500 transition-colors shadow-sm"
-          >
-            <Plus size={15} />New Brand
-          </button>
+      {overview && <Welcome/>}
+      <div className="mb-4 flex flex-wrap gap-3 items-center justify-between">
+        <Heading className="text-xl font-bold tracking-tight flex items-center gap-2">
+          Brands
+          {!loading && !error && <span className="text-xs bg-slate-200/70 text-slate-600 dark:bg-slate-700 dark:text-slate-200 rounded-full px-2 py-0.5">{brands.length}</span>}
+        </Heading>
+        <div className="flex flex-wrap items-center gap-3 sm:gap-5">
+          {(brands.length > 0 || search) && <label className="relative">
+            <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"/>
+            <input className="w-44 sm:w-56 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-800 pl-9 pr-3 py-2 text-sm"
+              type="search" placeholder="Search brands" aria-label="Search brands"
+              value={search} onChange={e => setSearch(e.target.value)}/>
+          </label>}
+          {overview ? <a href={linkTo('brands')} className="row-action text-sm">View all <ArrowRight size={15}/></a> :
+            <>
+              <button onClick={() => fileInputRef.current?.click()} className="row-action text-sm"><Upload size={15}/>Import</button>
+              <a className="primary" href={linkTo('editor')}><Plus size={16}/>New brand</a>
+            </>}
         </div>
       </div>
-
-      <div className="flex-1 p-8 overflow-auto">
-        <div className="max-w-5xl mx-auto space-y-6">
-
-          {/* Search bar */}
-          {(brands.length > 0 || search) && (
-            <div className="relative">
-              <Search size={14} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
-              <input
-                className="w-full max-w-xs rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-700 pl-9 pr-4 py-2 text-sm dark:text-slate-200 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 focus:border-indigo-400 transition shadow-sm"
-                placeholder="Search brands…"
-                value={search}
-                onChange={e => setSearch(e.target.value)}
-              />
+      <section className="surface overflow-hidden" aria-label="Configured brands">
+        {error ? <div className="p-6" role="alert">{error} <button className="row-action" onClick={load}>Retry</button></div> :
+          loading ? <p role="status" className="p-6 text-sm animate-pulse">Loading brands…</p> :
+          visible.length === 0 ? <EmptyState icon={Shield}
+            title={search ? 'No brands match “' + search + '”' : 'No brands configured'}
+            subtitle={search ? 'Try a different search term' : 'Create your first brand to get started'}>
+            {search ? <button onClick={() => setSearch('')} className="row-action mt-3">Clear search</button> :
+              <a href={linkTo('editor')} className="primary mt-4"><Plus size={15}/>New brand</a>}
+          </EmptyState> :
+          <div className={overview ? 'brand-table' : 'brand-table manage'}>
+            <div aria-hidden="true" className="brand-row headings">
+              <span>Brand</span><span>Auth levels</span><span>Paths</span><span>Risk signals</span><span>Actions</span>
             </div>
-          )}
-
-          {error && (
-            <div className="rounded-xl border border-red-200 bg-red-50 dark:bg-red-900/20 dark:border-red-800 p-4 text-sm text-red-600 dark:text-red-400">{error}</div>
-          )}
-
-          {loading ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {[1, 2, 3].map(i => <SkeletonCard key={i} />)}
-            </div>
-          ) : filtered.length === 0 ? (
-            <EmptyState
-              icon={Shield}
-              title={search ? `No brands match "${search}"` : 'No brands configured'}
-              subtitle={search ? 'Try a different search term' : 'Create your first brand to get started'}
-            >
-              {!search && (
-                <button
-                  onClick={() => onEdit({ brandId: '', levelRules: {} })}
-                  className="mt-5 inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-indigo-500 transition-colors"
-                >
-                  <Plus size={15} />Create Brand
-                </button>
-              )}
-            </EmptyState>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {filtered.map(b => (
-                <BrandCard
-                  key={b.brandId}
-                  brand={b}
-                  onEdit={() => onEdit(b)}
-                  onDelete={() => deleteBrand(b.brandId)}
-                  onClone={() => { setCloneDialog(b.brandId); setCloneName('') }}
-                  onExport={() => handleExport(b.brandId)}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+            <ul className="divide-y divide-slate-100 dark:divide-slate-700">
+              {visible.map(brand => <BrandRow key={brand.brandId} brand={brand} actions={!overview &&
+                <div className="flex items-center border-l pl-2 border-slate-200 dark:border-slate-600">
+                  <button className="icon-button" onClick={() => { setCloneDialog(brand.brandId); setCloneName('') }}
+                    title="Clone brand" aria-label={'Clone ' + brand.brandId}><Copy size={15}/></button>
+                  <button className="icon-button" onClick={() => handleExport(brand.brandId)}
+                    title="Export JSON" aria-label={'Export ' + brand.brandId}><Download size={15}/></button>
+                  <button className="icon-button hover:text-red-600" onClick={() => deleteBrand(brand.brandId)}
+                    title="Delete brand" aria-label={'Delete ' + brand.brandId}><Trash2 size={15}/></button>
+                </div>
+              }/>)}
+            </ul>
+            {visible.length < filtered.length && <div className="border-t border-slate-100 dark:border-slate-700 px-5 py-3 text-xs text-slate-500 dark:text-slate-400">
+              Showing {visible.length} of {filtered.length} brands
+            </div>}
+          </div>}
+      </section>
     </div>
   )
 }

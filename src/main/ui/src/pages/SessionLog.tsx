@@ -117,10 +117,10 @@ export default function SessionLog() {
   const todayCount = sessions.filter(s => new Date(s.startedAt).toDateString() === new Date().toDateString()).length
 
   return (
-    <div className="flex flex-col min-h-full">
-      <div className="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 px-8 py-4 flex items-center justify-between gap-6 shrink-0">
+    <div className="workspace max-w-3xl">
+      <div className="page-heading">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Session Log</h1>
+          <h1>Session log</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
             {sessions.length} session{sessions.length !== 1 ? 's' : ''} recorded · {todayCount} today
           </p>
@@ -135,7 +135,7 @@ export default function SessionLog() {
         )}
       </div>
 
-      <div className="flex-1 p-8 overflow-auto">
+      <div className="min-w-0">
         <div className="max-w-3xl mx-auto space-y-6">
           {sessions.length > 0 && (
             <input
@@ -150,7 +150,7 @@ export default function SessionLog() {
             <EmptyState
               icon={History}
               title="No session history yet"
-              subtitle="Test sessions from the Dashboard will appear here automatically"
+              subtitle="Sessions from Test a call will appear here automatically"
             />
           ) : filtered.length === 0 ? (
             <p className="text-sm text-slate-400 dark:text-slate-500 text-center py-8">No sessions match your filter</p>

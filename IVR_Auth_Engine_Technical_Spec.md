@@ -2033,3 +2033,24 @@ target path simulates successful submissions of its offered tokens and lists
 the accepted backup choices. The simulator represents one route per configured
 path, with caller preferences, transfer context and real token validation
 handled by the existing call flow.
+
+## Admin console navigation
+
+The React console opens on Home. Its hash routes support direct links and
+browser history without a server rewrite. The sidebar groups configuration,
+testing and monitoring. Home and Brands share a searchable list from
+`GET /api/brands`. The overview counts configured token paths across levels
+and counts signal definitions once per brand. Identification-only brands use
+the optional NONE paths.
+
+`#/brands/new` starts an empty configuration. The editor checks the current
+brand list for duplicate IDs before creation. This UI check does not enforce
+uniqueness across concurrent API calls. After creation, the editor replaces
+the new-brand URL with `#/brands/edit/{id}`. Changes are compared to the
+last loaded or saved configuration. The console warns on navigation or
+reload while the brand has unsaved edits.
+
+`#/path-simulator/{id}` and `#/call/{id}` preload the selected brand. The
+fragment contains only the page and optional brand ID. Token values, caller
+details, risk values, and simulation results stay out of the URL. A refresh
+reopens the selected page and reloads saved configuration.

@@ -121,10 +121,10 @@ export default function LookupServices() {
   }
 
   return (
-    <div className="flex flex-col min-h-full">
-      <div className="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 px-8 py-4 flex items-center justify-between gap-6 shrink-0">
+    <div className="workspace max-w-5xl">
+      <div className="page-heading">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Lookup Services</h1>
+          <h1>Lookup services</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
             {services.length} backend service{services.length !== 1 ? 's' : ''} · {Object.keys(bindings?.bindings ?? {}).length} active binding{Object.keys(bindings?.bindings ?? {}).length !== 1 ? 's' : ''}
           </p>
@@ -137,7 +137,7 @@ export default function LookupServices() {
         </button>
       </div>
 
-      <div className="flex-1 p-8 overflow-auto">
+      <div className="min-w-0">
         <div className="max-w-5xl mx-auto space-y-8">
           {/* Active Bindings */}
           {bindings && Object.keys(bindings.bindings).length > 0 && (

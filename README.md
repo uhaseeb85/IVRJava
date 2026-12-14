@@ -281,9 +281,25 @@ request uses `"riskSignals": {"TRUST_ID": "GREEN", "SLX_SCORE": "3"}` at call st
 or transfer. The `ivr.risk.request-signals-enabled` property defaults to `false`.
 Enable it on an instance whose IVR endpoint is restricted to the trusted gateway.
 
+## Admin console workspace
+
+Open **Home** to create a brand, simulate paths, or test a call. The overview
+shows up to five brands by default. Search by brand ID across all brands or
+select **View all** to import, clone, export, or delete a brand.
+
+- **Edit** opens the brand's rules, flow diagram, and JSON preview. Save changes
+  before simulating the updated rules. The editor warns before leaving with
+  unsaved changes.
+- **Simulate** opens Path simulator with the brand selected. **Test a call**
+  carries the selected brand into a new call setup.
+- Use **Monitor** for active sessions and the local session log.
+
+Run `npm test` in `src/main/ui` with Node 22.13+ for the navigation and brand
+overview tests. Run `npm run build` to regenerate the static console.
+
 ## Simulate all paths to an authentication level
 
-Open **Path Simulator**, choose a brand and target level, then select **Simulate
+Open **Path simulator**, choose a brand and target level, then select **Simulate
 all paths**. You get one synthetic case per configured path. Each case shows
 its risk checks, the token prompts in order and any accepted backup tokens.
 For a fallback, the simulator shows which earlier paths are skipped for risk
@@ -296,7 +312,7 @@ contradictory checks as well as paths blocked by the supplied values.
 
 Try **RISK_DEMO → STANDARD** for two paths or **BRAND_A → STANDARD** for a path
 with backup tokens. This starts after caller identification and uses synthetic
-token outcomes. Use Dashboard for a call that runs actual token validation.
+token outcomes. Use **Test a call** for a call that runs actual token validation.
 
 ## Configuration Reference
 
@@ -434,7 +450,7 @@ Semantics:
 - **Backward compatible** — brands *without* `levelDetermination` keep using the caller-supplied `targetLevel` exactly as before. For those brands `targetLevel` is still required in the start request; for brands with `levelDetermination` it is optional and ignored.
 - Validation rejects rules whose `level` (or `defaultLevel`) is not defined in `levelRules`, unknown condition types, and `PARTY_ATTRIBUTE` conditions without a `key`.
 
-A ready-to-run example lives in [`config/brands/determination_demo.json`](config/brands/determination_demo.json) (`DEMO_BRAND`). In the Admin Console Test Console, the level chooser is gone: pick a brand and a caller, and the sim shows the system-derived level (try caller `5550000123` "Premium caller" → `ELEVATED`, or `5550000999` "Inactive caller" → `BASIC`).
+A ready-to-run example lives in [`config/brands/determination_demo.json`](config/brands/determination_demo.json) (`DEMO_BRAND`). On **Test a call**, the level chooser is gone: pick a brand and a caller, and the sim shows the system-derived level (try caller `5550000123` "Premium caller" → `ELEVATED`, or `5550000999` "Inactive caller" → `BASIC`).
 
 ### Built-in token types
 
@@ -469,7 +485,7 @@ In this mode:
 - The result is reported as `status: AUTHENTICATED` with **`currentLevel: NONE`** and `matchedPartyId` set to the identified party.
 - **Escalation is rejected** (`400`) — there is no auth level to escalate to.
 
-A brand-level toggle in the Brand Editor UI sets this flag, and the Dashboard renders the result as **"Identified"** rather than "Verified".
+A brand-level toggle in the Brand Editor UI sets this flag, and **Test a call** renders the result as **"Identified"** rather than "Verified".
 
 ### Backend verification sources
 
@@ -699,7 +715,7 @@ curl -X POST http://localhost:8081/ivr/authenticate \
   -d '{"sessionId":"<id>","tokenType":"PIN","tokenValue":"1234"}'
 ```
 
-You can also run this end-to-end from the **Dashboard** test console in the UI, or explore the API interactively at `http://localhost:8081/swagger-ui.html`.
+You can also run this end-to-end from the **Test a call** page in the UI, or explore the API interactively at `http://localhost:8081/swagger-ui.html`.
 
 ---
 

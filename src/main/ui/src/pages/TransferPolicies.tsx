@@ -142,7 +142,7 @@ export default function TransferPolicies() {
   }
 
   return (
-    <div className="flex flex-col min-h-full">
+    <div className="workspace max-w-3xl">
       {toast && (
         <div className={cn(
           'fixed bottom-6 right-6 rounded-xl px-5 py-3 text-sm font-semibold shadow-xl z-50 transition-all',
@@ -152,9 +152,9 @@ export default function TransferPolicies() {
         </div>
       )}
 
-      <div className="bg-white dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 px-8 py-4 flex items-center justify-between gap-6 shrink-0">
+      <div className="page-heading">
         <div>
-          <h1 className="text-xl font-bold text-slate-900 dark:text-slate-100">Transfer Policies</h1>
+          <h1>Transfer policies</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
             {policies.length} polic{policies.length !== 1 ? 'ies' : 'y'} configured
           </p>
@@ -176,7 +176,7 @@ export default function TransferPolicies() {
         </div>
       </div>
 
-      <div className="flex-1 p-8 overflow-auto">
+      <div className="min-w-0">
         <div className="max-w-3xl mx-auto space-y-6">
           <div className="rounded-xl border border-amber-200 bg-amber-50 dark:bg-amber-900/20 dark:border-amber-800 p-4 flex items-start gap-3">
             <AlertCircle size={16} className="text-amber-600 dark:text-amber-400 mt-0.5 shrink-0" />

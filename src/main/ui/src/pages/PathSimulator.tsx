@@ -1,3 +1,4 @@
+import { linkTo } from '../lib/navigation'
 import { useEffect, useState } from 'react'
 import { CheckCircle2, ListChecks, Loader2, Play } from 'lucide-react'
 import { describeRiskCondition, RiskValueFields } from '../components/RiskSignals'
@@ -70,9 +71,9 @@ function PathResultCard({path}: {path: PathResult}) {
   </article>
 }
 
-export default function PathSimulator() {
+export default function PathSimulator({ initialBrand }: { initialBrand: string }) {
   const [brands,setBrands]=useState<BrandSummary[]>([])
-  const [brandId,setBrandId]=useState('')
+  const [brandId,setBrandId]=useState(initialBrand)
   const [target,setTarget]=useState('')
   const [values,setValues]=useState<Record<string,string>>({})
   const [custom,setCustom]=useState(false)
@@ -114,10 +115,10 @@ export default function PathSimulator() {
     }
   }
 
-  return <div className="w-full max-w-4xl mx-auto space-y-5 p-4 sm:p-8">
+  return <div className="workspace max-w-4xl space-y-5">
     <header>
-      <h1 className="text-xl font-bold">Path Simulator</h1>
-      <p className={muted+' mt-1'}>Test every route to an authentication level with synthetic risk signals and token outcomes.</p>
+      <h1 className="text-2xl font-bold">Path simulator</h1>
+      <p className={muted+' mt-1'}>Test every configured path with sample inputs. No call session is created.</p>
     </header>
     <fieldset className={card+' space-y-4'} disabled={running || loading}>
       <div className="grid gap-3 sm:grid-cols-2">
@@ -136,7 +137,7 @@ export default function PathSimulator() {
         <label className={field}>Target level
           <select className={editorInputCls} value={targetLevel} disabled={!levels.length}
             onChange={event=>{setTarget(event.target.value);clearResult()}}>
-            {!levels.length && <option value="">No paths to simulate</option>}
+            {!levels.length && <option value="">{brand ? 'No paths to simulate' : 'Select a brand first'}</option>}
             {levels.map(level=><option key={level} value={level}>{level==='NONE'?'Identification':level}</option>)}
           </select>
         </label>
@@ -149,17 +150,21 @@ export default function PathSimulator() {
         {custom && <RiskValueFields signals={signals} getValue={code=>values[code] || ''}
           onChange={(code,value)=>{setValues(current=>({...current,[code]:value}));clearResult()}}/>}
       </div>}
+      <div className="flex items-center gap-x-5 gap-y-2 flex-wrap">
       <button type="button" disabled={!targetLevel || running} onClick={run}
         className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-indigo-500 disabled:opacity-50">
         {running?<Loader2 size={15} className="animate-spin"/>:<Play size={15}/>} {running?'Simulating…':'Simulate all paths'}
       </button>
+      {brand && <a href={linkTo('editor', brandId)} className="row-action">Edit brand</a>}
+      {brand && <a href={linkTo('call', brandId)} className="row-action">Test a call</a>}
+      </div>
     </fieldset>
     {error && <p className="rounded-lg bg-red-50 px-4 py-3 text-sm text-red-800 dark:bg-red-900/40 dark:text-red-200" role="alert">{error}</p>}
     {result && <section className="space-y-3" aria-label="Simulation results">
       <div className="flex flex-wrap items-center justify-between gap-2" role="status">
         <h2 className="flex items-center gap-2 text-base font-bold"><ListChecks size={17}/> {result.brandId} · {result.targetLevel}</h2>
-        <p className="flex items-center gap-1.5 text-sm font-medium text-emerald-700 dark:text-emerald-300">
-          <CheckCircle2 size={15}/> {result.paths.filter(path=>path.outcome==='REACHES_TARGET').length} of {result.paths.length} reach the target
+        <p className="flex items-center gap-1.5 text-sm font-medium">
+          {result.paths.every(path=>path.outcome==='REACHES_TARGET') && <CheckCircle2 size={15} className="text-emerald-600"/>} {result.paths.filter(path=>path.outcome==='REACHES_TARGET').length} of {result.paths.length} reach the target
         </p>
       </div>
       <p className={muted}>Each case starts after caller identification. The final path uses successful token submissions.</p>

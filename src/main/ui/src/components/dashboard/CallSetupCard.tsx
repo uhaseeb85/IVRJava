@@ -32,7 +32,7 @@ export default function CallSetupCard({
         </div>
         <div>
           <h2 className="text-base font-bold text-slate-900 dark:text-slate-100">Start a call</h2>
-          <p className="text-sm text-slate-500 dark:text-slate-400">Pick who's calling — the system decides what they need to verify.</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400">Choose a brand and a sample caller.</p>
         </div>
       </div>
 
@@ -42,13 +42,13 @@ export default function CallSetupCard({
         {brands.length === 0 ? (
           <p className="text-sm text-slate-400 dark:text-slate-500 italic">No brands configured yet — add one on the Brands page first.</p>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 min-[420px]:grid-cols-2 sm:grid-cols-3 gap-2.5">
             {brands.map(b => {
               const levels = levelsForBrand(b)
               const selected = form.brandId === b.brandId
               return (
                 <button
-                  key={b.brandId}
+                  key={b.brandId} aria-pressed={selected}
                   onClick={() => setForm(f => f.brandId === b.brandId ? f : Object.fromEntries([
                     ...Object.entries(f).filter(([key])=>!key.startsWith('risk:') && key!=='targetLevel' && key!=='transferLevel'),
                     ['brandId',b.brandId],
@@ -88,7 +88,7 @@ export default function CallSetupCard({
         </div>
       ) : !selectedBrand?.levelDetermination ? (
         <label className="block space-y-1.5 text-sm font-semibold text-slate-700 dark:text-slate-300">
-          Target authentication level
+          2 · Target authentication level
           <select className={inputCls} value={form.targetLevel || brandLevels[0] || ''}
             onChange={event=>setForm(current=>({...current,targetLevel:event.target.value}))}>
             {brandLevels.map(level=><option key={level} value={level}>{level}</option>)}
@@ -114,7 +114,7 @@ export default function CallSetupCard({
           <p className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">3 · Calling from</p>
           <input
             className={inputCls}
-            placeholder={SAMPLE_CALLERS[0].ani}
+            aria-label="Calling from" placeholder={SAMPLE_CALLERS[0].ani}
             value={form.callerId || ''}
             onChange={e => setForm(f => ({ ...f, callerId: e.target.value }))}
           />

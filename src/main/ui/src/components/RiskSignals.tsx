@@ -16,15 +16,15 @@ export function RiskSignalDefinitions({signals, inUse, onAdd, onEdit, onRemove}:
   onEdit: (index: number, patch: Partial<RiskSignalDefinition>) => void
   onRemove: (index: number) => void
 }) {
-  return <section className="bg-white rounded-xl border border-slate-200 shadow-sm p-5 space-y-3">
+  return <section className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 shadow-sm p-5 space-y-3">
     <div className="flex items-center justify-between gap-3 flex-wrap">
-      <h2 className="text-sm font-bold text-slate-800">Risk signals</h2>
-      <button type="button" onClick={onAdd} className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700">
+      <h2 className="text-sm font-bold text-slate-800 dark:text-slate-100">Risk signals</h2>
+      <button type="button" onClick={onAdd} className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300">
         <Plus size={14}/> Add risk signal
       </button>
     </div>
-    <p className="text-xs text-slate-500">Define values the IVR can supply. Add risk checks to a path to control when it is offered.</p>
-    {signals.map((signal,index)=><div className="rounded-lg border border-slate-200 p-3 space-y-3" key={index}>
+    <p className="text-xs text-slate-500 dark:text-slate-400">Define values the IVR can supply. Add risk checks to a path to control when it is offered.</p>
+    {signals.map((signal,index)=><div className="rounded-lg border border-slate-200 dark:border-slate-700 p-3 space-y-3" key={index}>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
         <label className={field}>Signal ID
           <input className={inputCls} value={signal.code} maxLength={40} placeholder="TRUST_ID"
@@ -41,7 +41,7 @@ export function RiskSignalDefinitions({signals, inUse, onAdd, onEdit, onRemove}:
       {signal.type==='ENUM' ? <label className={field}>Allowed values
         <input className={inputCls} value={(signal.allowedValues ?? []).join(',')} placeholder="RED, GREEN"
           onChange={event=>onEdit(index,{allowedValues:event.target.value.split(',')})}/>
-        <small className="block font-normal text-slate-500">Separate values with commas.</small>
+        <small className="block font-normal text-slate-500 dark:text-slate-400">Separate values with commas.</small>
       </label> : <div className="grid grid-cols-2 gap-3">
         {(['min','max'] as const).map(bound=><label className={field} key={bound}>{bound==='min'?'Minimum':'Maximum'}
           <input className={inputCls} type="number" step="any" value={signal[bound] ?? ''} placeholder={bound==='min'?'-5':'5'}
@@ -52,7 +52,7 @@ export function RiskSignalDefinitions({signals, inUse, onAdd, onEdit, onRemove}:
         className="inline-flex items-center gap-1 text-xs font-semibold text-red-600 disabled:text-slate-400">
         <Trash2 size={12}/> Remove signal
       </button>
-      {inUse(signal.code) && <span className="text-xs text-slate-500 ml-3">Remove its path checks first.</span>}
+      {inUse(signal.code) && <span className="text-xs text-slate-500 dark:text-slate-400 ml-3">Remove its path checks first.</span>}
     </div>)}
   </section>
 }
@@ -65,9 +65,9 @@ export function PathRiskChecks({signals, conditions, onChange}: {
   const available=signals.filter(signal=>signal.code.trim())
   if (!available.length && !conditions.length) return null
   const replace=(index:number, next:RiskCondition)=>onChange(conditions.map((condition,i)=>i===index?next:condition))
-  return <div className="space-y-2 border-t border-slate-200 pt-3">
-    <p className="text-xs font-bold text-slate-600">Risk checks</p>
-    <p className="text-xs text-slate-500">
+  return <div className="space-y-2 border-t border-slate-200 dark:border-slate-700 pt-3">
+    <p className="text-xs font-bold text-slate-600 dark:text-slate-300">Risk checks</p>
+    <p className="text-xs text-slate-500 dark:text-slate-400">
       {conditions.length ? 'Every check must pass for this path to be offered.' : 'This path is available with any risk profile.'}
     </p>
     {conditions.map((condition,index)=>{
@@ -99,12 +99,12 @@ export function PathRiskChecks({signals, conditions, onChange}: {
               {signal?.allowedValues?.map(value=>value.trim()).filter(Boolean).map((value,i)=><option key={i} value={value}>{value}</option>)}
             </select>}
         </label>
-        <button type="button" aria-label={'Remove risk check '+(index+1)} className="text-slate-500 hover:text-red-600 p-2"
+        <button type="button" aria-label={'Remove risk check '+(index+1)} className="text-slate-500 dark:text-slate-400 hover:text-red-600 p-2"
           onClick={()=>onChange(conditions.filter((_,i)=>i!==index))}><Trash2 size={15}/></button>
       </div>
     })}
     <button type="button" disabled={!available.length}
-      className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 disabled:text-slate-400"
+      className="inline-flex items-center gap-1.5 text-xs font-semibold text-indigo-700 dark:text-indigo-300 disabled:text-slate-400"
       onClick={()=>onChange([...conditions,{signal:'',operator:'EQUALS',value:''}])}><Plus size={13}/> Add risk check</button>
   </div>
 }
