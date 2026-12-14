@@ -128,6 +128,32 @@ public class PolicyWorkspaceService {
         }
     }
 
+    /**
+     * Drops the pending edits for {@code brand} and returns the workspace to the live policy.
+     * A brand that was never published loses its whole workspace row, so it disappears from the
+     * directory instead of leaving an orphaned draft behind.
+     */
+    public void discardDraft(String brand) {
+        synchronized (brands) {
+            List<String> rows = jdbc.queryForList(
+                "SELECT document FROM policy_workspace WHERE brand_id = ?", String.class, brand);
+            if (rows.isEmpty()) {
+                return;  // no draft persisted yet — nothing to discard
+            }
+            PolicyWorkspace state = decode(rows.get(0));
+            if (state.getVersions().isEmpty()) {
+                jdbc.update("DELETE FROM policy_workspace WHERE brand_id = ?", brand);
+                return;
+            }
+            state.setDraft(null);
+            state.setStage(Stage.PUBLISHED);
+            state.setOutdated(false);
+            state.setRevision(state.getRevision() + 1);
+            record(state, "DISCARD", null, null);
+            persist(brand, state);
+        }
+    }
+
     public Review review(String brand) {
         synchronized (brands) {
             return describe(load(brand));
@@ -139,6 +165,18 @@ public class PolicyWorkspaceService {
         synchronized (brands) {
             return load(brand);
         }
+    }
+
+    /**
+     * An empty review for a brand that no longer exists — returned after discarding a draft
+     * for a brand that was never published.
+     */
+    public Review discarded() {
+        Map<TokenType, String> tokens = new EnumMap<>(TokenType.class);
+        for (TokenType token : TokenType.values()) tokens.put(token, token.getDisplayName());
+        return new Review(new PolicyWorkspace(), Collections.emptyList(), tokens,
+            AuthLevel.values(), Collections.emptyList(), Collections.emptyList(),
+            Collections.emptyList());
     }
 
     public Review describe(PolicyWorkspace state) {

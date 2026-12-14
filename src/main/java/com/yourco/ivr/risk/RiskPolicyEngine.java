@@ -93,7 +93,7 @@ public class RiskPolicyEngine {
         if (rule == null) {
             return false;
         }
-        if (!evaluation.unmetRequirements(config, rule.getRiskRequirements(), profile).isEmpty()) {
+        if (!evaluation.unmetConditions(config, rule.getRiskRequirements(), profile).isEmpty()) {
             return false;
         }
         return hasEligiblePath(config, profile, rule);
@@ -181,7 +181,7 @@ public class RiskPolicyEngine {
      */
     private List<String> unmetForLevel(BrandAuthConfig config, RiskProfile profile, LevelRule rule) {
         List<String> unmet = new ArrayList<>(
-            evaluation.unmetRequirements(config, rule.getRiskRequirements(), profile));
+            evaluation.unmetConditions(config, rule.getRiskRequirements(), profile));
         if (hasEligiblePath(config, profile, rule)) {
             return unmet;
         }
@@ -195,7 +195,7 @@ public class RiskPolicyEngine {
                 unmet.add("path " + i + ": not configured");
                 continue;
             }
-            List<String> pathUnmet = evaluation.unmetRequirements(
+            List<String> pathUnmet = evaluation.unmetConditions(
                 config, path.getRiskConditions(), profile);
             if (!pathUnmet.isEmpty()) {
                 unmet.add("path " + i + ": " + String.join(" AND ", pathUnmet));
@@ -214,9 +214,7 @@ public class RiskPolicyEngine {
         if (rule == null || rule.getRiskRequirements() == null) {
             return descriptions;
         }
-        for (RiskCondition condition : rule.getRiskRequirements()) {
-            descriptions.add(evaluation.describe(condition));
-        }
+        descriptions.addAll(evaluation.describeConditions(rule.getRiskRequirements()));
         return descriptions;
     }
 

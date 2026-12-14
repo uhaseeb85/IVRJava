@@ -40,7 +40,9 @@ export interface RiskFactorDefinition {
   builtIn?: boolean
 }
 
-/** A single predicate over a risk factor (level requirement, waiver guard, or routing rule). */
+/**
+ * A single predicate over a risk factor (level requirement, waiver guard, or routing rule).
+ */
 export interface RiskCondition {
   factor: string
   operator: RiskOperator
@@ -50,12 +52,48 @@ export interface RiskCondition {
   values?: string[] | null
 }
 
+/** How the children of a {@link RiskConditionGroup} combine. */
+export type ConditionMatch = 'ALL' | 'ANY'
+
+/**
+ * A boolean grouping of risk conditions. `ALL` requires every child to hold; `ANY` requires at
+ * least one. Groups can be nested, so `(A and B) or C` is expressible.
+ *
+ * The backend also accepts (and writes) a plain array for a simple `ALL` group, so both shapes
+ * are valid on the wire — use `asConditionGroup()` to normalise.
+ */
+export interface RiskConditionGroup {
+  match?: ConditionMatch | null
+  conditions?: RiskCondition[] | null
+  groups?: RiskConditionGroup[] | null
+}
+
+/** A condition field as it may appear on the wire: grouped object or legacy flat array. */
+export type RiskConditionSpec = RiskConditionGroup | RiskCondition[]
+
+/** Normalises the legacy array form into a group; null/undefined stays undefined. */
+export function asConditionGroup(value?: RiskConditionSpec | null): RiskConditionGroup | undefined {
+  if (!value) return undefined
+  if (Array.isArray(value)) {
+    return value.length > 0 ? { match: 'ALL', conditions: value } : undefined
+  }
+  const conditions = value.conditions ?? undefined
+  const groups = value.groups ?? undefined
+  if (!conditions?.length && !groups?.length) return undefined
+  return { match: value.match ?? 'ALL', conditions, groups }
+}
+
+/** True when a group has neither conditions nor nested groups. */
+export function isEmptyGroup(value?: RiskConditionSpec | null): boolean {
+  return asConditionGroup(value) === undefined
+}
+
 /** A compensating control: while `when` passes, `waivedTokens` are dropped from a path. */
 export interface RiskWaiver {
   waiverId?: string
   description?: string
-  /** Conditions that must all pass for the waiver to apply; empty/absent means always. */
-  when?: RiskCondition[] | null
+  /** Conditions that must hold for the waiver to apply; empty/absent means always. */
+  when?: RiskConditionSpec | null
   waivedTokens: string[]
 }
 
@@ -108,6 +146,19 @@ export function getBrand<T>(id: string): Promise<T> {
     if (!r.ok) throw new Error(`Failed to load brand (${r.status})`)
     return r.json()
   })
+}
+
+/** Server-side policy validation; mirrors what saving and review enforce. */
+export async function validateBrand(
+  config: unknown,
+): Promise<{ valid: boolean; message?: string | null }> {
+  const res = await staffFetch('/api/brands/validate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(config),
+  })
+  if (!res.ok) throw new Error(`Could not validate the policy (${res.status})`)
+  return res.json()
 }
 
 // `_existing` is a frontend-only marker controlling POST (create) vs PUT (update);

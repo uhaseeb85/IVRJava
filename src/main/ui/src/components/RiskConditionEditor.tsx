@@ -58,7 +58,11 @@ function parseValues(text: string): string[] {
 
 /** A condition for `factor`, seeded with a domain-appropriate starting value. */
 function seedCondition(factor: RiskFactorDefinition | undefined, operator: RiskOperator): RiskCondition {
-  const first = factor?.valueType === 'ENUMERATED' ? (factor.allowedValues?.[0] ?? '') : ''
+  const numericSeed =
+    factor?.defaultValue ?? (factor?.minValue != null ? String(factor.minValue) : '')
+  const first = factor?.valueType === 'ENUMERATED'
+    ? (factor.allowedValues?.[0] ?? '')
+    : numericSeed
   return isListOperator(operator)
     ? { factor: factor?.code ?? '', operator, value: undefined, values: first ? [first] : undefined }
     : { factor: factor?.code ?? '', operator, value: first || undefined, values: undefined }

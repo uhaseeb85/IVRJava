@@ -11,9 +11,10 @@ export const TOKENS = [
   'ACCOUNT_NUMBER', 'PIN', 'OTP', 'SSN_LAST4', 'VOICE_PRINT', 'DATE_OF_BIRTH', 'CARD_LAST4',
 ] as const
 
-// RiskEvaluationEngine builds required slots using an EnumSet, regardless of click order.
+// The engine honours the order tokens are configured in, so this helper only removes duplicates
+// while keeping the author's order.
 export function promptOrder(tokens: readonly (typeof TOKENS)[number][]) {
-  return TOKENS.filter(token => tokens.includes(token))
+  return tokens.filter((token, index) => tokens.indexOf(token) === index)
 }
 
 // Session statuses shown in the Active Sessions admin page (mirrors the SessionStatus enum).

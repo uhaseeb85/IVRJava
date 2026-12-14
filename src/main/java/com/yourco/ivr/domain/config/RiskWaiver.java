@@ -36,8 +36,12 @@ public class RiskWaiver {
     /** Human-readable label surfaced in the processing log when the waiver fires. */
     private String description;
 
-    /** Conditions that must all pass for the waiver to apply; empty means always apply. */
-    private List<RiskCondition> when;
+    /**
+     * Conditions that must hold for the waiver to apply. A group combines its conditions with
+     * {@code ALL} or {@code ANY}; empty means the waiver always applies. A plain array is still
+     * accepted and means {@code ALL}.
+     */
+    private RiskConditionGroup when;
 
     /** Token types removed from the path's requirements while the waiver applies. */
     private List<TokenType> waivedTokens;

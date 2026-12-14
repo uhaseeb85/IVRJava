@@ -13,8 +13,12 @@ public class TokenPath {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     private String pathId;
 
-    private int pathIndex;
     private String description;
+
+    /**
+     * Tokens every caller must provide, in the order the IVR should offer them. The engine
+     * prompts for the first token in this list that is not validated yet.
+     */
     private List<TokenType> requiredTokens;
 
     /**
@@ -28,9 +32,10 @@ public class TokenPath {
     private Map<TokenType, List<TokenType>> backupTokens;
 
     /**
-     * Optional risk predicates that make this path <em>eligible</em>. All conditions must hold
-     * for the engine to use this path; a failing path is skipped and the next eligible path is
-     * tried. Empty/omitted means the path is always eligible.
+     * Optional risk predicates that make this path <em>eligible</em>. A group combines its
+     * conditions with {@code ALL} or {@code ANY} (and may nest groups); the path is used only
+     * when the group holds. A failing path is skipped and the next eligible path is tried.
+     * Empty/omitted means the path is always eligible.
      *
      * <p>This is how a brand offers a risk-light route and a stronger fallback: path 0 might
      * require only {@code ACCOUNT_NUMBER} when {@code TRUST_ID=GREEN}, while path 1 requires
@@ -41,8 +46,9 @@ public class TokenPath {
      * that.
      *
      * @see com.yourco.ivr.domain.config.RiskCondition
+     * @see com.yourco.ivr.domain.config.RiskConditionGroup
      */
-    private List<RiskCondition> riskConditions;
+    private RiskConditionGroup riskConditions;
 
     /**
      * Optional compensating controls: when a waiver's conditions all hold, its

@@ -61,6 +61,34 @@ class PolicyWorkspaceIntegrationTest {
     }
 
     @Test
+    void ownedDraftCanBeDiscardedPermanently() {
+        String url = "/api/policy-studio/brands";
+        String id = "DROP_" + UUID.randomUUID();
+        PolicyWorkspace.Change request = new PolicyWorkspace.Change();
+        BrandAuthConfig policy = new BrandAuthConfig();
+        policy.setBrandId(id);
+        policy.setIdentificationOnly(true);
+        request.setPolicy(policy);
+        StudioClient user = StudioClient.admin(http, jdbc);
+
+        com.fasterxml.jackson.databind.JsonNode created = user.post(url, request).getBody();
+        String requestId = created.at("/request/id").asText();
+        request.setRevision(created.at("/request/revision").asInt());
+
+        org.springframework.http.ResponseEntity<com.fasterxml.jackson.databind.JsonNode> discarded =
+            user.post(url + "/" + id + "/DISCARD?request=" + requestId, request);
+
+        assertThat(discarded.getStatusCode())
+            .as(String.valueOf(discarded.getBody()))
+            .isEqualTo(HttpStatus.OK);
+        assertThat(user.get(url, String.class).getBody()).doesNotContain(id);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM policy_workspace WHERE brand_id=?",
+            Integer.class, id)).isZero();
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM studio_request WHERE id=?",
+            Integer.class, requestId)).isZero();
+    }
+
+    @Test
     void firstPublicationRequiresReviewAndCreatesVersionOne(@TempDir Path folder) throws Exception {
         BrandRulesRegistry isolated = new BrandRulesRegistry();
         BrandService files = new BrandService(isolated, mapper, folder.toString(), catalog);

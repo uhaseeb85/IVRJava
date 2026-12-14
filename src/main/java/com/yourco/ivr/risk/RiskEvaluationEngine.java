@@ -4,7 +4,9 @@ import com.yourco.ivr.domain.RiskProfile;
 import com.yourco.ivr.domain.RiskSignalSource;
 import com.yourco.ivr.domain.TokenType;
 import com.yourco.ivr.domain.config.BrandAuthConfig;
+import com.yourco.ivr.domain.config.ConditionMatch;
 import com.yourco.ivr.domain.config.RiskCondition;
+import com.yourco.ivr.domain.config.RiskConditionGroup;
 import com.yourco.ivr.domain.config.RiskFactorDefinition;
 import com.yourco.ivr.domain.config.RiskOperator;
 import com.yourco.ivr.domain.config.RiskValueType;
@@ -45,15 +47,60 @@ public class RiskEvaluationEngine {
     }
 
     /**
-     * Returns a description of every condition in {@code conditions} that does not hold.
-     * Empty list means all conditions pass (and also means "no requirements").
+     * Legacy flat-list overload: every condition must hold, equivalent to an {@code ALL} group.
      */
     public List<String> unmetRequirements(BrandAuthConfig config,
                                           List<RiskCondition> conditions,
                                           RiskProfile profile) {
-        if (conditions == null || conditions.isEmpty()) {
+        return unmetConditions(config, RiskConditionGroup.allOf(conditions), profile);
+    }
+
+    /** True only when every condition holds; empty/null list always holds. */
+    public boolean allMatch(BrandAuthConfig config,
+                            List<RiskCondition> conditions,
+                            RiskProfile profile) {
+        return unmetConditions(config, RiskConditionGroup.allOf(conditions), profile).isEmpty();
+    }
+
+    /** True when the group holds; a null or empty group always holds. */
+    public boolean matchesGroup(BrandAuthConfig config,
+                                RiskConditionGroup group,
+                                RiskProfile profile) {
+        return unmetConditions(config, group, profile).isEmpty();
+    }
+
+    /**
+     * Conditions inside {@code group} that do not hold. An empty result means the group holds
+     * (and also means "no requirements").
+     *
+     * <p>{@link ConditionMatch#ALL} reports every failing leaf and every failing nested group;
+     * {@link ConditionMatch#ANY} reports a single alternative description when nothing matched.
+     */
+    public List<String> unmetConditions(BrandAuthConfig config,
+                                        RiskConditionGroup group,
+                                        RiskProfile profile) {
+        if (group == null || group.isEmpty()) {
             return Collections.emptyList();
         }
+        List<RiskCondition> conditions = group.getConditions() == null
+            ? Collections.emptyList() : group.getConditions();
+        List<RiskConditionGroup> groups = group.getGroups() == null
+            ? Collections.emptyList() : group.getGroups();
+
+        if (group.getMatch() == ConditionMatch.ANY) {
+            for (RiskCondition condition : conditions) {
+                if (condition != null && matches(config, condition, profile)) {
+                    return Collections.emptyList();
+                }
+            }
+            for (RiskConditionGroup child : groups) {
+                if (child != null && unmetConditions(config, child, profile).isEmpty()) {
+                    return Collections.emptyList();
+                }
+            }
+            return Collections.singletonList("none of " + describeGroup(group));
+        }
+
         List<String> unmet = new ArrayList<>();
         for (RiskCondition condition : conditions) {
             if (condition == null) {
@@ -63,14 +110,12 @@ public class RiskEvaluationEngine {
                 unmet.add(describe(condition));
             }
         }
+        for (RiskConditionGroup child : groups) {
+            if (child != null && !child.isEmpty()) {
+                unmet.addAll(unmetConditions(config, child, profile));
+            }
+        }
         return unmet;
-    }
-
-    /** True only when every condition holds; empty/null list always holds. */
-    public boolean allMatch(BrandAuthConfig config,
-                            List<RiskCondition> conditions,
-                            RiskProfile profile) {
-        return unmetRequirements(config, conditions, profile).isEmpty();
     }
 
     /** Evaluates a single condition. Unknown/malformed conditions evaluate to {@code false}. */
@@ -105,14 +150,14 @@ public class RiskEvaluationEngine {
     }
 
     /**
-     * True when the path's {@link TokenPath#getRiskConditions()} all hold, i.e. the engine may
+     * True when the path's {@link TokenPath#getRiskConditions()} group holds, i.e. the engine may
      * use this path for the current risk profile. Empty/omitted conditions mean always eligible.
      */
     public boolean isPathEligible(BrandAuthConfig config, RiskProfile profile, TokenPath path) {
         if (path == null) {
             return false;
         }
-        return allMatch(config, path.getRiskConditions(), profile);
+        return matchesGroup(config, path.getRiskConditions(), profile);
     }
 
     /**
@@ -137,7 +182,7 @@ public class RiskEvaluationEngine {
             if (waiver == null || waiver.getWaivedTokens() == null) {
                 continue;
             }
-            if (allMatch(config, waiver.getWhen(), profile)) {
+            if (matchesGroup(config, waiver.getWhen(), profile)) {
                 matches.add(waiver);
             }
         }
@@ -145,17 +190,23 @@ public class RiskEvaluationEngine {
     }
 
     /**
-     * The path's {@code requiredTokens} minus everything a currently-firing waiver removes.
-     * Never null; may be empty when risk alone satisfies the path.
+     * The path's {@code requiredTokens} minus everything a currently-firing waiver removes,
+     * preserving the configured prompt order. Never null; may be empty when risk alone satisfies
+     * the path.
      */
-    public Set<TokenType> effectiveRequiredTokens(BrandAuthConfig config,
-                                                  RiskProfile profile,
-                                                  TokenPath path) {
-        Set<TokenType> required = EnumSet.noneOf(TokenType.class);
-        if (path != null && path.getRequiredTokens() != null) {
-            required.addAll(path.getRequiredTokens());
+    public List<TokenType> effectiveRequiredTokens(BrandAuthConfig config,
+                                                   RiskProfile profile,
+                                                   TokenPath path) {
+        if (path == null || path.getRequiredTokens() == null) {
+            return Collections.emptyList();
         }
-        required.removeAll(waivedTokens(config, profile, path));
+        Set<TokenType> waived = waivedTokens(config, profile, path);
+        List<TokenType> required = new ArrayList<>();
+        for (TokenType token : path.getRequiredTokens()) {
+            if (token != null && !waived.contains(token) && !required.contains(token)) {
+                required.add(token);
+            }
+        }
         return required;
     }
 
@@ -169,6 +220,58 @@ public class RiskEvaluationEngine {
             ? String.valueOf(condition.getValues())
             : String.valueOf(condition.getValue());
         return condition.getFactor() + " " + (operator != null ? operator.name() : "?") + " " + expected;
+    }
+
+    /** Log-safe rendering of a whole group, e.g. {@code (TRUST_ID EQUALS GREEN OR SLX_SCORE GREATER_OR_EQUAL 3)}. */
+    public String describeGroup(RiskConditionGroup group) {
+        if (group == null || group.isEmpty()) {
+            return "<no conditions>";
+        }
+        String joiner = group.getMatch() == ConditionMatch.ANY ? " OR " : " AND ";
+        List<String> parts = new ArrayList<>();
+        if (group.getConditions() != null) {
+            for (RiskCondition condition : group.getConditions()) {
+                if (condition != null) {
+                    parts.add(describe(condition));
+                }
+            }
+        }
+        if (group.getGroups() != null) {
+            for (RiskConditionGroup child : group.getGroups()) {
+                if (child != null && !child.isEmpty()) {
+                    parts.add(describeGroup(child));
+                }
+            }
+        }
+        if (parts.isEmpty()) {
+            return "<no conditions>";
+        }
+        return parts.size() == 1 ? parts.get(0) : "(" + String.join(joiner, parts) + ")";
+    }
+
+    /** Flattens every leaf condition in {@code group}, in evaluation order (diagnostics/tests). */
+    public List<String> describeConditions(RiskConditionGroup group) {
+        List<String> descriptions = new ArrayList<>();
+        collectDescriptions(group, descriptions);
+        return descriptions;
+    }
+
+    private void collectDescriptions(RiskConditionGroup group, List<String> descriptions) {
+        if (group == null) {
+            return;
+        }
+        if (group.getConditions() != null) {
+            for (RiskCondition condition : group.getConditions()) {
+                if (condition != null) {
+                    descriptions.add(describe(condition));
+                }
+            }
+        }
+        if (group.getGroups() != null) {
+            for (RiskConditionGroup child : group.getGroups()) {
+                collectDescriptions(child, descriptions);
+            }
+        }
     }
 
     /** Renders the resolved profile for the processing log, e.g. {@code TRUST_ID=GREEN (provider)}. */

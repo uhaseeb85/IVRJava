@@ -208,6 +208,18 @@ public class Workflow {
                     null);
             return mapper.view(member, proposal, baseline);
         }
+        if (action == ReviewAction.DISCARD) {
+            allow(actions.contains(action));
+            String reason = input.note == null ? "" : input.note.trim();
+            check(reason.length() <= 3000, "Keep notes under 3,000 characters.");
+            store.discard(proposal, member, reason);
+            workspace.discardDraft(brand);
+            if (brands.isAvailable(brand)) {
+                // The brand was never published: nothing is left to review.
+                return new ReviewResponse(workspace.discarded(), environment);
+            }
+            return new ReviewResponse(workspace.describe(workspace.baseline(brand)), environment);
+        }
         if (decision.outdated
                 && !Arrays.asList(ReviewAction.COMMENT, ReviewAction.WITHDRAW, ReviewAction.REOPEN)
                         .contains(action))

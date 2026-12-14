@@ -48,6 +48,24 @@ public class ProposalStore {
                 > 0;
     }
 
+    /**
+     * Removes an in-progress request permanently. The journal entries are kept as an audit
+     * trail, so the discard itself stays visible in activity and history feeds.
+     */
+    @Transactional
+    public void discard(Proposal proposal, Member member, String note) {
+        journal.append(
+                member,
+                "DISCARD",
+                proposal.brand,
+                proposal.id,
+                proposal.revision,
+                note == null ? "" : note,
+                null);
+        db.update("DELETE FROM studio_seen WHERE request_id=?", proposal.id);
+        db.update("DELETE FROM studio_request WHERE id=? AND brand=?", proposal.id, proposal.brand);
+    }
+
     @Transactional
     public void record(
             Proposal proposal,

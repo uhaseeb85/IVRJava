@@ -130,11 +130,11 @@ public class LevelCondition {
 // LevelRule.java
 @Data
 public class LevelRule {
-    private List<TokenPath> paths;              // [0]=primary, [1..n]=fallbacks
+    private List<TokenPath> paths;              // ordered routes: [0]=primary, [1..n]=alternatives
     private int maxRetriesPerToken;             // default retries per required-token slot
     private Map<TokenType, Integer> tokenRetryLimits;  // per-token retry overrides
     private int lockoutSeconds;                 // 0 = no lockout
-    private List<RiskCondition> riskRequirements; // all must pass for this level to be reachable
+    private RiskConditionGroup riskRequirements; // group that must hold for this level
 
     public int getMaxRetriesFor(TokenType tokenType) {
         if (tokenRetryLimits != null && tokenRetryLimits.containsKey(tokenType)) {
@@ -147,26 +147,33 @@ public class LevelRule {
 // TokenPath.java
 @Data
 public class TokenPath {
-    private int pathIndex;
-    private List<TokenType> requiredTokens;  // ordered: prompt in this order
-    private String description;              // e.g. "PIN path"
+    private String pathId;                   // optional stable id used by scenarios
+    private List<TokenType> requiredTokens;  // ordered: the IVR prompts in this exact order
+    private String description;              // e.g. "PIN route"
 
     // Optional: maps a required token to alternative tokens that can satisfy it.
-    // Example: PIN -> [SSN_LAST4, DATE_OF_BIRTH] means providing SSN_LAST4
-    // or DATE_OF_BIRTH counts as meeting the PIN requirement.
+    // Keys must be required tokens of this path; alternatives must not duplicate another slot.
     private Map<TokenType, List<TokenType>> backupTokens;
 
-    // Optional path eligibility: the engine uses this path only when every condition holds;
-    // otherwise it skips to the next eligible path (see §15.7).
-    private List<RiskCondition> riskConditions;
+    // Optional route eligibility: the engine uses this route only when the group holds;
+    // otherwise it skips to the next eligible route (see §15.7).
+    private RiskConditionGroup riskConditions;
 
-    // Optional compensating controls: when every condition in `when` holds, waivedTokens
-    // are removed from this path's requirements for the session (see §15.7).
+    // Optional compensating controls: when the `when` group holds, waivedTokens
+    // are removed from this route's requirements for the session (see §15.7).
     private List<RiskWaiver> riskWaivers;
+}
+
+// RiskConditionGroup.java — a boolean tree of conditions
+@Data
+public class RiskConditionGroup {
+    private ConditionMatch match = ConditionMatch.ALL; // ALL (and) | ANY (or)
+    private List<RiskCondition> conditions;            // leaf predicates
+    private List<RiskConditionGroup> groups;           // nested groups, evaluated first
 }
 ```
 
-**Risk policy model.** `riskRequirements` (level gate), `paths[].riskConditions` (path eligibility), `riskWaivers` (compensating controls), and `riskConditions` on level-determination rules carry `RiskCondition` predicates over the three built-in factors (`TRUST_ID`, `SLX_SCORE`, `ANI_MATCH`) plus any factor a brand declares in `risk.factors` (`RiskFactorDefinition`). The brand-level action when a level's requirements — or all of its paths — are unmet lives in `RiskPolicyConfig.onUnmetRequirement` (`CAP` or `REDIRECT_TO_AGENT`). The resolved values for one session are held in `RiskProfile` (see §15).
+**Risk policy model.** `riskRequirements` (level gate), `paths[].riskConditions` (route eligibility), `riskWaivers[].when` (compensating controls), and `riskConditions` on level-determination rules carry `RiskCondition` predicates over the three built-in factors (`TRUST_ID`, `SLX_SCORE`, `ANI_MATCH`) plus any factor a brand declares in `risk.factors` (`RiskFactorDefinition`). Every requirement is a `RiskConditionGroup`: `match: ALL` requires every child, `match: ANY` requires one, and `groups` nest, so `(A AND B) OR C` is expressible. A legacy flat array is deserialised as an `ALL` group, and a simple `ALL` group is serialised back as an array. The brand-level action when a level's requirements — or all of its routes — are unmet lives in `RiskPolicyConfig.onUnmetRequirement` (`CAP` or `REDIRECT_TO_AGENT`). The resolved values for one session are held in `RiskProfile` (see §15).
 
 **Identification-only brands.** When `identificationOnly = true`, the brand's goal is identification rather than authentication. Party lookup and disambiguation run unchanged. Two sub-modes are supported:
 
@@ -575,7 +582,7 @@ public AuthenticateResponse evaluateProgress(IvrSession session, BrandAuthConfig
 }
 ```
 
-Two risk hooks are visible here. The **risk gate** at the top re-applies the brand's risk policy on every progress evaluation: a capped decision rewrites `targetLevel` before the active path is resolved, and a blocked decision returns a terminal response (`FAILED` under `CAP`, `REDIRECT_TO_AGENT` under `REDIRECT_TO_AGENT`). `effectiveRequiredTokens(...)` then removes any tokens waived by the resolved profile, so `findNextRequired` only ever prompts for tokens the current risk decision still requires. Brands with no `riskRequirements` get `RiskDecision.unchanged(...)` and behave exactly as before.
+Two risk hooks are visible here. The **risk gate** at the top re-applies the brand's risk policy on every progress evaluation: a capped decision rewrites `targetLevel` before the active path is resolved, and a blocked decision returns a terminal response (`FAILED` under `CAP`, `REDIRECT_TO_AGENT` under `REDIRECT_TO_AGENT`). `effectiveRequiredTokens(...)` removes any tokens waived by the resolved profile and **preserves the configured order**, so `findNextRequired` prompts for the first token the caller has not supplied yet in the order the author declared in `requiredTokens`. Brands with no `riskRequirements` get `RiskDecision.unchanged(...)` and behave exactly as before.
 
 `completeAuthentication()` sets `currentLevel = targetLevel` and `status = AUTHENTICATED` for standard brands; for an identification-only brand whose `targetLevel` is `NONE` it routes to `finalizeIdentification()` instead.
 
@@ -2178,19 +2185,27 @@ public class RiskCondition {
     private List<String> values;         // IN / NOT_IN
 }
 
+// RiskConditionGroup.java — used by riskRequirements, riskWaivers[].when, riskConditions
+@Data
+public class RiskConditionGroup {
+    private ConditionMatch match;        // ALL (and) | ANY (or), defaults to ALL
+    private List<RiskCondition> conditions;
+    private List<RiskConditionGroup> groups;
+}
+
 // RiskWaiver.java — on TokenPath
 @Data
 public class RiskWaiver {
     private String description;
-    private List<RiskCondition> when;    // all must hold; empty = unconditional
+    private RiskConditionGroup when;     // must hold; empty = unconditional
     private List<TokenType> waivedTokens;
 }
 
 // New fields on existing model classes
-LevelRule.riskRequirements          : List<RiskCondition>
-TokenPath.riskConditions            : List<RiskCondition>   // path eligibility
+LevelRule.riskRequirements          : RiskConditionGroup
+TokenPath.riskConditions            : RiskConditionGroup   // route eligibility
 TokenPath.riskWaivers               : List<RiskWaiver>
-LevelSelectionRule.riskConditions   : List<RiskCondition>
+LevelSelectionRule.riskConditions   : List<RiskCondition>   // decision rules stay flat AND
 ```
 
 The following schematic example shows the structure. The shipped file also defines `BASIC` and `ELEVATED`; this excerpt keeps one level for brevity.

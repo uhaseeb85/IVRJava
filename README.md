@@ -283,17 +283,17 @@ BrandAuthConfig
 ├── brandId                          # unique id, e.g. "BRAND_C"
 ├── levelRules: Map<AuthLevel, LevelRule>
 │   └── LevelRule
-│       ├── paths: List<TokenPath>   # paths[0] = primary, paths[1..n] = fallbacks
+│       ├── paths: List<TokenPath>   # ordered routes: [0] primary, [1..n] alternatives
 │       │   └── TokenPath
-│       │       ├── pathIndex        # 0-based position
 │       │       ├── description      # human-readable label (shown in processing log)
-│       │       ├── requiredTokens   # ordered; all must validate to complete the path
+│       │       ├── requiredTokens   # ordered; the IVR asks in this order, all must validate
 │       │       ├── backupTokens     # optional: required token -> list of alternatives
+│       │       ├── riskConditions   # optional: AND/OR group that makes this route eligible
 │       │       └── riskWaivers      # optional: risk conditions that waive path tokens
-│       ├── maxRetriesPerToken       # failed attempts per slot before fallback
+│       ├── maxRetriesPerToken       # failed attempts per slot before trying the next route
 │       ├── tokenRetryLimits         # optional per-token retry overrides
-│       ├── lockoutSeconds           # lockout duration after exhausting all paths
-│       └── riskRequirements         # optional: all must pass for the level to be reachable
+│       ├── lockoutSeconds           # lockout duration after exhausting all routes
+│       └── riskRequirements         # optional: AND/OR group that must hold for the level
 ├── risk                            # optional: risk policy + brand-declared factors
 │   ├── onUnmetRequirement          # CAP (default) | REDIRECT_TO_AGENT
 │   └── factors: List<RiskFactorDefinition>  # additional factors beyond the built-ins
@@ -315,15 +315,15 @@ BrandAuthConfig
 |---|---|
 | `brandId` | Unique identifier (e.g. `BRAND_A`). Must match the file name. |
 | `levelRules` keys | Must be valid `AuthLevel` values: `BASIC`, `STANDARD`, `ELEVATED`, `ADMIN`. Define only the levels a brand offers. |
-| `paths` | Ordered list. `paths[0]` is primary; `paths[1..n]` are fallbacks activated when retries on the current path are exhausted. |
-| `requiredTokens` | Ordered. The engine collects them left to right. |
-| `backupTokens` | Map from a required token → alternatives the caller may submit instead. The engine accepts any of them and maps them back to the required slot internally (so the path completes without ever collecting the required token directly). The client is told what is accepted via the `acceptedTokens` response field. |
-| `maxRetriesPerToken` | Default failures allowed per required-token slot before switching to the next path (or locking if all paths are exhausted). |
+| `paths` | Ordered list of routes. `paths[0]` is primary; `paths[1..n]` are alternatives tried when retries on the current route are exhausted. Route order is the array order — a legacy `pathIndex` field is ignored. |
+| `requiredTokens` | Ordered. The IVR offers them in this order and the engine prompts for the first one not validated yet. |
+| `backupTokens` | Map from a required token → alternatives the caller may submit instead. Keys must be required tokens of the same path, values must not be other required tokens. The client is told what is accepted via the `acceptedTokens` response field. |
+| `maxRetriesPerToken` | Default failures allowed per required-token slot before switching to the next route (or locking if all routes are exhausted). |
 | `tokenRetryLimits` | *(optional)* Per-token retry overrides keyed by `TokenType`; take precedence over `maxRetriesPerToken` for that token. |
-| `lockoutSeconds` | How long the session stays locked (status `REDIRECT_TO_AGENT`) after all paths at that level fail. |
-| `riskRequirements` | *(optional)* Conditions that must all pass for the level to be reachable. See [Risk factors & risk-adaptive authentication](#risk-factors--risk-adaptive-authentication) below. |
-| `riskConditions` *(per path)* | *(optional)* Conditions that make that path eligible. Ineligible paths are skipped; if no path at the level qualifies the level is capped/redirected. |
-| `riskWaivers` | *(optional, per path)* Conditions that remove tokens from a path's requirements for the session. |
+| `lockoutSeconds` | How long the session stays locked (status `REDIRECT_TO_AGENT`) after all routes at that level fail. |
+| `riskRequirements` | *(optional)* Condition group that must hold for the level to be reachable. Supports AND/OR and nested groups. See [Condition groups](#condition-groups-andor). |
+| `riskConditions` *(per route)* | *(optional)* Condition group that makes that route eligible. Ineligible routes are skipped; if no route at the level qualifies the level is capped/redirected. |
+| `riskWaivers` | *(optional, per route)* Condition group that removes tokens from a route's requirements for the session. |
 | `risk` | *(optional)* Brand-wide risk policy: `onUnmetRequirement` (`CAP` or `REDIRECT_TO_AGENT`) plus additional `factors`. |
 | `levelDetermination` | *(optional)* Declarative rules that derive the session's target level from call conditions instead of a caller-supplied `targetLevel`. See [Declarative level determination](#declarative-level-determination) below. |
 | `riskConditions` *(levelDetermination rule)* | *(optional)* Risk conditions ANDed with the rule's party conditions. |
@@ -482,10 +482,32 @@ Risk conditions appear in four places:
 
 | Config field | Effect |
 |---|---|
-| `levelRules[LEVEL].riskRequirements` | All must pass for that level to be reachable. |
-| `levelRules[LEVEL].paths[i].riskConditions` | All must pass for that **path** to be eligible. Ineligible paths are skipped (including during fallback switching); if no path at the level qualifies, the level is unreachable and is capped/redirected. |
-| `levelRules[LEVEL].paths[i].riskWaivers` | When every condition in `when` holds, `waivedTokens` are dropped from that path's requirements. An empty `when` list waives unconditionally; waived tokens must be a subset of the path's `requiredTokens`. If every token on the path is waived, the level completes on risk alone. |
+| `levelRules[LEVEL].riskRequirements` | The group must hold for that level to be reachable. |
+| `levelRules[LEVEL].paths[i].riskConditions` | The group must hold for that **route** to be eligible. Ineligible routes are skipped (including during fallback switching); if no route at the level qualifies, the level is unreachable and is capped/redirected. |
+| `levelRules[LEVEL].paths[i].riskWaivers` | When the `when` group holds, `waivedTokens` are dropped from that route's requirements. An empty `when` group waives unconditionally; waived tokens must be a subset of the route's `requiredTokens`. If every token on the route is waived, the level completes on risk alone. |
 | `levelDetermination.rules[i].riskConditions` | ANDed with the rule's party `conditions`, so risk participates in choosing the target level. |
+
+#### Condition groups (AND/OR)
+
+Every risk requirement is a group: a list of `conditions` plus nested `groups`, combined with `match: "ALL"` (AND, the default) or `match: "ANY"` (OR). Groups nest, so `(A AND B) OR C` is expressible:
+
+```json
+"riskRequirements": {
+  "match": "ANY",
+  "conditions": [ { "factor": "ANI_MATCH", "operator": "EQUALS", "value": "MATCH" } ],
+  "groups": [
+    {
+      "match": "ALL",
+      "conditions": [
+        { "factor": "TRUST_ID", "operator": "EQUALS", "value": "GREEN" },
+        { "factor": "SLX_SCORE", "operator": "GREATER_OR_EQUAL", "value": "3" }
+      ]
+    }
+  ]
+}
+```
+
+For backwards compatibility a plain array is still accepted and means `match: "ALL"`, and a simple AND group is written back as an array — existing brand files keep their shape. Missing factors still fail closed, so an OR group only passes when one of its alternatives actually holds.
 
 Path conditions choose the **route**; level requirements decide whether the level is reachable at all. That lets one level offer a risk-light route and a stronger fallback — the trusted caller completes with the account number alone, while everyone else is prompted for the PIN:
 

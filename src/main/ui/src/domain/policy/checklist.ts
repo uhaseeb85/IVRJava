@@ -1,4 +1,5 @@
 import type { Document, Review } from '../../lib/policyReview'
+import { isEmptyGroup } from '../../lib/api.ts'
 
 export function policyChecklist(
   { policy, scenarios }: Document,
@@ -19,8 +20,10 @@ export function policyChecklist(
     !!policy.risk?.factors?.length ||
     Object.values(policy.levelRules).some(
       (level) =>
-        level.riskRequirements?.length ||
-        level.paths.some((path) => path.riskConditions?.length || path.riskWaivers?.length),
+        !isEmptyGroup(level.riskRequirements) ||
+        level.paths.some(
+          (path) => !isEmptyGroup(path.riskConditions) || (path.riskWaivers?.length ?? 0) > 0,
+        ),
     ) ||
     policy.levelDetermination?.rules?.some(
       (rule) =>

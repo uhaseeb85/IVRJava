@@ -1,7 +1,11 @@
 import { cn } from '../../lib/utils'
 import { Plus, ShieldAlert } from 'lucide-react'
-import { type RiskCondition, type RiskFactorDefinition, type RiskWaiver } from '../../lib/api'
-import RiskConditionEditor from '../../components/RiskConditionEditor'
+import {
+  type RiskConditionGroup,
+  type RiskFactorDefinition,
+  type RiskWaiver,
+} from '../../lib/api'
+import RiskConditionGroupEditor from '../../components/RiskConditionGroupEditor'
 import { type TokenType, type LevelRule } from '../../domain/policy/types'
 import { PathEditor } from './PathEditor'
 
@@ -32,8 +36,12 @@ export interface LevelRuleCardLabels {
 export interface LevelRiskHandlers {
   factors: RiskFactorDefinition[]
   onUnmetAction: 'CAP' | 'REDIRECT_TO_AGENT'
-  setLevelRiskRequirements: (level: string, conditions: RiskCondition[] | undefined) => void
-  setPathRiskConditions: (level: string, pathIndex: number, conditions: RiskCondition[] | undefined) => void
+  setLevelRiskRequirements: (level: string, conditions: RiskConditionGroup | undefined) => void
+  setPathRiskConditions: (
+    level: string,
+    pathIndex: number,
+    conditions: RiskConditionGroup | undefined,
+  ) => void
   addWaiver: (level: string, pathIndex: number) => void
   updateWaiver: (level: string, pathIndex: number, waiverIndex: number, patch: Partial<RiskWaiver>) => void
   removeWaiver: (level: string, pathIndex: number, waiverIndex: number) => void
@@ -41,7 +49,7 @@ export interface LevelRiskHandlers {
     level: string,
     pathIndex: number,
     waiverIndex: number,
-    conditions: RiskCondition[] | undefined,
+    conditions: RiskConditionGroup | undefined,
   ) => void
   toggleWaivedToken: (level: string, pathIndex: number, waiverIndex: number, token: TokenType) => void
 }
@@ -58,9 +66,11 @@ export function LevelRuleCard({
   setLevelField,
   addPath,
   removePath,
+  movePath,
   setPathDesc,
   toggleToken,
   toggleBackup,
+  moveToken,
 }: {
   level: string
   rule: LevelRule | undefined
@@ -73,9 +83,11 @@ export function LevelRuleCard({
   setLevelField: (lvl: string, field: 'maxRetriesPerToken' | 'lockoutSeconds', val: number) => void
   addPath: (lvl: string) => void
   removePath: (lvl: string, pi: number) => void
+  movePath: (lvl: string, pi: number, direction: -1 | 1) => void
   setPathDesc: (lvl: string, pi: number, desc: string) => void
   toggleToken: (lvl: string, pi: number, tok: TokenType) => void
   toggleBackup: (lvl: string, pi: number, req: TokenType, alt: TokenType) => void
+  moveToken: (lvl: string, pi: number, ti: number, direction: -1 | 1) => void
 }) {
   return (
     <div
@@ -156,39 +168,32 @@ export function LevelRuleCard({
               </span>
             </div>
             <p className="text-[11px] text-slate-500 mb-2">
-              All must hold to reach {level}. If they fail, the brand's policy
+              These conditions apply to the whole level. Combine them with AND/OR; if they fail,
+              the brand's policy
               {risk.onUnmetAction === 'REDIRECT_TO_AGENT'
                 ? ' redirects the caller to an agent.'
                 : ' caps the level to the highest reachable lower level.'}
             </p>
-            <RiskConditionEditor
-              conditions={rule.riskRequirements}
+            <RiskConditionGroupEditor
+              value={rule.riskRequirements}
               factors={risk.factors}
               onChange={(next) => risk.setLevelRiskRequirements(level, next)}
               emptyLabel="No risk requirements — any caller can reach this level."
             />
           </div>
 
-          {/* Paths */}
+          {/* Paths — primary route plus alternatives, each with its own token order */}
           <div>
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-xs font-bold text-slate-600 uppercase tracking-wider">
-                {labels.paths}
-              </span>
-              <button
-                onClick={() => addPath(level)}
-                className="text-xs text-indigo-600 hover:text-indigo-800 transition-colors font-semibold flex items-center gap-1"
-              >
-                <Plus size={11} />
-                Add Path
-              </button>
-            </div>
+            <span className="text-xs font-bold text-slate-600 uppercase tracking-wider">
+              {labels.paths}
+            </span>
 
-            <div className="space-y-3">
+            <div className="space-y-3 mt-3">
               {rule.paths.map((_, pi) => (
                 <PathEditor
                   key={pi}
                   pathIndex={pi}
+                  pathCount={rule.paths.length}
                   {...{
                     level,
                     rule,
@@ -196,13 +201,23 @@ export function LevelRuleCard({
                     tokenChip,
                     risk,
                     removePath,
+                    movePath,
                     setPathDesc,
                     toggleToken,
                     toggleBackup,
+                    moveToken,
                   }}
                 />
               ))}
             </div>
+
+            <button
+              onClick={() => addPath(level)}
+              className="mt-3 flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:text-indigo-800 transition-colors"
+            >
+              <Plus size={11} />
+              Add alternative route
+            </button>
           </div>
         </div>
       )}

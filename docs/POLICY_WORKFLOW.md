@@ -10,6 +10,8 @@ flowchart TD
   C -->|Resubmit| S
   R -->|Unchanged and eligible| A[APPROVED]
   D -->|Technical author submits| B[BUSINESS_REVIEW]
+  D -->|Owner discards| X[DISCARDED]
+  C -->|Owner discards| X
   R -->|Edit and propose| B
   B -->|Request revision| R
   B -->|Accept| V[VALIDATION]
@@ -35,6 +37,10 @@ flowchart TD
 [PolicyActivationService](../src/main/java/com/yourco/ivr/studio/PolicyActivationService.java) rechecks approvals, environment and outstanding verification. It records ACTIVATING before [PolicyWorkspaceService.activate](../src/main/java/com/yourco/ivr/policy/PolicyWorkspaceService.java) installs the policy. The publisher compares request ID, registry and file contents. Configured readers can still be pending. CONFIRM checks evidence without reinstalling. Reopening an interrupted ACTIVATING request reconciles the installed state and journals RECOVER. Inspect the release history before retrying a failed installation.
 
 The Studio controller uses Workflow. The older `PolicyWorkspaceService.change` method supports the earlier workspace stages and their [compatibility tests](../src/test/java/com/yourco/ivr/PolicyWorkspaceIntegrationTest.java). Keep existing draft, version and recovery data readable. Add current review behavior in [WorkflowTransitionPolicy](../src/main/java/com/yourco/ivr/studio/WorkflowTransitionPolicy.java) and eligibility tests.
+
+## Discarding a draft
+
+`DISCARD` is offered to the owner of a `DRAFT` or `CHANGES_REQUESTED` request, including when its baseline is outdated. Unlike `WITHDRAW` it does not require a note and removes the request from every queue. `ProposalStore.discard` appends a `DISCARD` journal entry (so activity history keeps the audit trail) and deletes the request row. `PolicyWorkspaceService.discardDraft` then drops the pending policy: a brand that was never published loses its whole workspace row and disappears from Brands, while a published brand returns to its live policy and stays available for new changes. Local unsaved edits are not involved — the editor reloads the server document afterwards.
 
 ## Save contract
 

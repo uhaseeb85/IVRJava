@@ -33,6 +33,10 @@ public final class LevelRuleValidator {
                                     + entry.getKey()
                                     + " must have required tokens");
                 }
+                ValidationResult backupCheck = validateBackups(entry.getKey(), i, path);
+                if (!backupCheck.isValid()) {
+                    return backupCheck;
+                }
             }
         }
 
@@ -56,6 +60,46 @@ public final class LevelRuleValidator {
                                 + " must require at least one token not already required by a lower level");
             }
             requiredByLower.addAll(levelTokens);
+        }
+        return ValidationResult.ok();
+    }
+
+    /**
+     * Backup mappings must map a required token of this path to different tokens that the path
+     * does not already require, so a caller can never satisfy a slot with a duplicate credential.
+     */
+    private static ValidationResult validateBackups(AuthLevel level, int index, TokenPath path) {
+        if (path.getBackupTokens() == null) {
+            return ValidationResult.ok();
+        }
+        for (Map.Entry<TokenType, List<TokenType>> entry : path.getBackupTokens().entrySet()) {
+            TokenType slot = entry.getKey();
+            String context = "Path " + index + " in level " + level;
+            if (slot == null || !path.getRequiredTokens().contains(slot)) {
+                return ValidationResult.error(
+                        context
+                                + " configures backups for "
+                                + slot
+                                + ", which is not one of its required tokens");
+            }
+            if (entry.getValue() == null || entry.getValue().isEmpty()) {
+                return ValidationResult.error(
+                        context + " has an empty backup list for " + slot);
+            }
+            for (TokenType backup : entry.getValue()) {
+                if (backup == null || backup == slot) {
+                    return ValidationResult.error(
+                            context + " cannot use " + backup + " as a backup for itself");
+                }
+                if (path.getRequiredTokens().contains(backup)) {
+                    return ValidationResult.error(
+                            context
+                                    + " already requires "
+                                    + backup
+                                    + ", so it cannot also back up "
+                                    + slot);
+                }
+            }
         }
         return ValidationResult.ok();
     }

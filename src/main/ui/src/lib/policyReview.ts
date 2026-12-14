@@ -1,7 +1,13 @@
 import { knownStatus, type Action } from '../domain/workflow/actions.ts'
 import { staffFetch, type NextStep, type Proposal, type Revision } from './staff.ts'
 import type { BrandConfig, Group, LevelDeterminationRule } from '../domain/policy/types'
-import type { RiskCondition, RiskFactorDefinition } from './api'
+import {
+  asConditionGroup,
+  type RiskCondition,
+  type RiskConditionGroup,
+  type RiskConditionSpec,
+  type RiskFactorDefinition,
+} from './api.ts'
 
 export interface PolicyOutcome {
   selectedLevel: string
@@ -132,10 +138,28 @@ export function describeGroup(group: Group) {
       ? `${condition.key || 'Attribute'} is ${condition.value || '…'}`
       : partyLabels[condition.type],
   )
-  const risk = (group.riskConditions || []).map(
+  const risk = asConditionGroup(group.riskConditions)
+    ? [describeRiskGroup(asConditionGroup(group.riskConditions)!)]
+    : []
+  return [...party, ...risk].join(' and ') || 'All customers'
+}
+
+/** Renders a nested risk group, e.g. `(Trust ID is GREEN and SLX score is at least 3) or ANI match is MATCH`. */
+export function describeRiskGroup(group: RiskConditionGroup): string {
+  const leaves = (group.conditions ?? []).map(
     (c) => `${label(c.factor)} ${operatorLabels[c.operator]} ${c.values?.join(', ') || c.value || '…'}`,
   )
-  return [...party, ...risk].join(' and ') || 'All customers'
+  const nested = (group.groups ?? []).map(describeRiskGroup)
+  const parts = [...leaves, ...nested].filter(Boolean)
+  if (parts.length === 0) return 'no conditions'
+  const joiner = (group.match ?? 'ALL') === 'ANY' ? ' or ' : ' and '
+  return parts.length === 1 ? parts[0] : `(${parts.join(joiner)})`
+}
+
+/** Renders either wire shape (group object or legacy array). */
+export function describeRisk(value?: RiskConditionSpec | null): string {
+  const group = asConditionGroup(value)
+  return group ? describeRiskGroup(group) : 'No conditions'
 }
 export function describeRule(rule: LevelDeterminationRule) {
   return [rule, ...(rule.alternatives || [])].map(describeGroup).join(' OR ') + ' → ' + label(rule.level)

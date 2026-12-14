@@ -1,18 +1,47 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { promptOrder } from '../src/lib/ivrMeta.ts'
-import { initialPolicy, copyPublished, parsePolicyImport } from '../src/lib/onboarding.ts'
+import { buildDocument, initialPolicy, copyPublished, parsePolicyImport } from '../src/lib/onboarding.ts'
 import { exampleForRule, sourceDocument } from '../src/lib/policyReview.ts'
 
-test('guided onboarding uses runtime prompt order and a separate expected result', () => {
+test('guided onboarding keeps the authored token order and a separate expected result', () => {
   const doc = initialPolicy('NEW', 'automatic', 'STANDARD', ['PIN', 'ACCOUNT_NUMBER'], 'AUTH-123')
   const path = doc.policy.levelRules.STANDARD.paths[0]
   assert.equal(doc.policy.levelDetermination.defaultLevel, 'STANDARD')
-  assert.deepEqual(path.requiredTokens, ['ACCOUNT_NUMBER', 'PIN'])
+  assert.deepEqual(path.requiredTokens, ['PIN', 'ACCOUNT_NUMBER'])
   assert.equal(doc.scenarios[0].expected.pathId, path.pathId)
   assert.equal(doc.scenarios[0].requirementId, 'AUTH-123')
   path.requiredTokens.pop()
-  assert.deepEqual(doc.scenarios[0].expected.prompts, ['ACCOUNT_NUMBER', 'PIN'])
+  assert.deepEqual(doc.scenarios[0].expected.prompts, ['PIN', 'ACCOUNT_NUMBER'])
+})
+
+test('the level ladder builds each level with ordered routes and a scenario per level', () => {
+  const doc = buildDocument({
+    brandId: 'LADDER',
+    mode: 'automatic',
+    levels: [
+      {
+        level: 'BASIC',
+        routes: [{ pathId: 'basic-1', description: '', tokens: ['ACCOUNT_NUMBER'] }],
+      },
+      {
+        level: 'STANDARD',
+        risk: { match: 'ANY', conditions: [{ factor: 'TRUST_ID', operator: 'EQUALS', value: 'GREEN' }] },
+        routes: [
+          { pathId: 'std-1', description: 'Account + PIN', tokens: ['ACCOUNT_NUMBER', 'PIN'] },
+          { pathId: 'std-2', description: 'Account + DOB', tokens: ['ACCOUNT_NUMBER', 'DATE_OF_BIRTH'] },
+        ],
+      },
+      { level: 'ELEVATED', routes: [{ description: 'Empty', tokens: [] }] },
+    ],
+  })
+  assert.deepEqual(Object.keys(doc.policy.levelRules), ['BASIC', 'STANDARD'])
+  assert.equal(doc.policy.levelRules.STANDARD.paths.length, 2)
+  assert.deepEqual(doc.policy.levelRules.STANDARD.paths[1].requiredTokens, ['ACCOUNT_NUMBER', 'DATE_OF_BIRTH'])
+  assert.equal(doc.policy.levelRules.STANDARD.riskRequirements.match, 'ANY')
+  assert.equal(doc.policy.levelDetermination.defaultLevel, 'BASIC')
+  assert.equal(doc.scenarios.length, 2)
+  assert.equal(doc.scenarios[1].expected.achievedLevel, 'STANDARD')
 })
 
 test('identity-only and IVR-target setups can be resumed before version one', () => {
@@ -64,9 +93,15 @@ test('a rule example carries business context and leaves approval to the author'
   assert.equal(scenario.expected, undefined)
 })
 
-test('the flow and editor present required prompts once in engine order without changing the imported list', () => {
+test('the flow and editor present required prompts once in the authored order without changing the imported list', () => {
   const tokens = ['DATE_OF_BIRTH', 'PIN', 'SSN_LAST4', 'PIN', 'OTP', 'ACCOUNT_NUMBER']
-  assert.deepEqual(promptOrder(tokens), ['ACCOUNT_NUMBER', 'PIN', 'OTP', 'SSN_LAST4', 'DATE_OF_BIRTH'])
+  assert.deepEqual(promptOrder(tokens), [
+    'DATE_OF_BIRTH',
+    'PIN',
+    'SSN_LAST4',
+    'OTP',
+    'ACCOUNT_NUMBER',
+  ])
   assert.equal(tokens[0], 'DATE_OF_BIRTH')
   assert.equal(tokens.length, 6)
 })

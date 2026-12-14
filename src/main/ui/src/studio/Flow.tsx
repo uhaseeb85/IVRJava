@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Minus, Plus, Maximize, GitBranch, UserRound, Fingerprint, ShieldCheck, Route, ChevronDown } from 'lucide-react'
-import { describeGroup, label, type Review, type Scenario } from '../lib/policyReview'
-import { promptOrder } from '../lib/ivrMeta'
+import { describeRisk, label, type Review, type Scenario } from '../lib/policyReview'
+import { isEmptyGroup } from '../lib/api'
 import type { BrandConfig } from '../domain/policy/types'
 import { steps, outcomeText } from './Scenarios'
 
@@ -90,7 +90,7 @@ export default function Flow({ technical, policy, review, scenarios, scenario, s
             const rule = policy.levelRules[l]
             const paths = rule?.paths || []
             const folded = collapsed.includes(l)
-            const gate = describeGroup({riskConditions:rule?.riskRequirements})
+            const gate = isEmptyGroup(rule?.riskRequirements) ? 'No risk gate' : describeRisk(rule?.riskRequirements)
             return <div key={l}>
               {box(496,mid,l === 'NONE' ? 'Identity' : label(l),technical ? l : gate,l,<ShieldCheck/>,route === l,'level')}
               {paths.length > 1 && <button className="fold" style={{left:525,top:mid+40}} onClick={() => setCollapsed(folded ? collapsed.filter(v => v!==l) : [...collapsed,l])}>
@@ -98,8 +98,8 @@ export default function Flow({ technical, policy, review, scenarios, scenario, s
               {folded || !paths.length ? box(724,mid,paths.length ? paths.length+' paths' : 'Identity resolved',paths.length ? 'Edit paths' : 'No prompts',l,<Route/>,route===l,'path') :
                 paths.map((path,k) => {
                   const hit = matchesPath(l,k)
-                  return <div key={k}>{box(724,start+k*106+53,technical ? path.pathId || 'path['+k+']' : path.description || (k ? 'Fallback '+k : 'Primary path'),
-                    hit && actual ? steps(actual.prompts) : (path.riskConditions?.length ? describeGroup({riskConditions:path.riskConditions}) : steps(promptOrder(path.requiredTokens))),l,<Fingerprint/>,!!hit,'path')}</div>
+                  return <div key={k}>{box(724,start+k*106+53,technical ? path.pathId || 'path['+k+']' : path.description || (k ? 'Alternative '+k : 'Primary route'),
+                    hit && actual ? steps(actual.prompts) : (!isEmptyGroup(path.riskConditions) ? describeRisk(path.riskConditions) : steps(path.requiredTokens)),l,<Fingerprint/>,!!hit,'path')}</div>
                 })}
             </div>
           })}

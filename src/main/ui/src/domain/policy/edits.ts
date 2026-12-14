@@ -1,4 +1,13 @@
-import type { RiskCondition, RiskFactorDefinition, RiskPolicy, RiskWaiver } from '../../lib/api'
+import {
+  asConditionGroup,
+  isEmptyGroup,
+  type RiskCondition,
+  type RiskConditionGroup,
+  type RiskConditionSpec,
+  type RiskFactorDefinition,
+  type RiskPolicy,
+  type RiskWaiver,
+} from '../../lib/api.ts'
 import type { BrandConfig, LevelRule } from './types'
 // Brands gate auth levels and token paths on risk signals. The editor writes the
 // same shape the backend validates (RiskPolicyValidator):
@@ -53,27 +62,49 @@ export function normaliseRisk(risk: RiskPolicy): RiskPolicy {
  */
 export function pruneFactorReferences(config: BrandConfig, code: string): BrandConfig {
   const target = normaliseCode(code)
+  const isRemoved = (condition?: RiskCondition | null) =>
+    !!condition && normaliseCode(condition.factor) === target
+
+  /** Flat decision-rule condition lists keep the legacy array shape. */
   const filterConditions = (conditions?: RiskCondition[] | null): RiskCondition[] | undefined => {
-    const next = (conditions ?? []).filter((condition) => normaliseCode(condition.factor) !== target)
+    const next = (conditions ?? []).filter((condition) => !isRemoved(condition))
     return next.length > 0 ? next : undefined
+  }
+
+  /** Walks a condition group recursively and drops every reference to the removed factor. */
+  const pruneGroup = (
+    value?: RiskConditionSpec | null,
+  ): RiskConditionGroup | undefined => {
+    const group = asConditionGroup(value)
+    if (!group) return undefined
+    const conditions = (group.conditions ?? []).filter((condition) => !isRemoved(condition))
+    const groups = (group.groups ?? [])
+      .map((child) => pruneGroup(child))
+      .filter(Boolean) as RiskConditionGroup[]
+    if (conditions.length === 0 && groups.length === 0) return undefined
+    return {
+      match: group.match ?? 'ALL',
+      ...(conditions.length > 0 ? { conditions } : {}),
+      ...(groups.length > 0 ? { groups } : {}),
+    }
   }
 
   const levelRules: Record<string, LevelRule> = {}
   for (const [level, rule] of Object.entries(config.levelRules ?? {})) {
     levelRules[level] = {
       ...rule,
-      riskRequirements: filterConditions(rule.riskRequirements),
+      riskRequirements: pruneGroup(rule.riskRequirements),
       paths: (rule.paths ?? []).map((path) => {
         const riskWaivers: RiskWaiver[] = []
         for (const waiver of path.riskWaivers ?? []) {
-          const hadCondition = (waiver.when?.length ?? 0) > 0
-          const when = filterConditions(waiver.when)
+          const hadCondition = !isEmptyGroup(waiver.when)
+          const when = pruneGroup(waiver.when)
           if (hadCondition && when === undefined) continue
           riskWaivers.push({ ...waiver, when })
         }
         return {
           ...path,
-          riskConditions: filterConditions(path.riskConditions),
+          riskConditions: pruneGroup(path.riskConditions),
           riskWaivers: riskWaivers.length > 0 ? riskWaivers : undefined,
         }
       }),

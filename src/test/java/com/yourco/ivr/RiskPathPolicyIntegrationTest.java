@@ -9,6 +9,7 @@ import com.yourco.ivr.domain.TokenType;
 import com.yourco.ivr.domain.config.BrandAuthConfig;
 import com.yourco.ivr.domain.config.LevelRule;
 import com.yourco.ivr.domain.config.RiskCondition;
+import com.yourco.ivr.domain.config.RiskConditionGroup;
 import com.yourco.ivr.domain.config.RiskOperator;
 import com.yourco.ivr.domain.config.TokenPath;
 import com.yourco.ivr.partylookup.StubPartyLookupProvider;
@@ -123,6 +124,24 @@ class RiskPathPolicyIntegrationTest {
         rulesRegistry.register(config);
     }
 
+    // ── Configured prompt order ──────────────────────────────────────────────
+
+    @Test
+    void promptsFollowTheConfiguredTokenOrder() {
+        // PIN is declared first, so the IVR must offer PIN before ACCOUNT_NUMBER even though
+        // ACCOUNT_NUMBER is defined earlier in the TokenType enum.
+        registerBrand("ORDERED_PROMPTS", rule(3,
+            path(TokenType.PIN, TokenType.ACCOUNT_NUMBER)), null);
+
+        AuthenticateResponse started = body(post(start("ORDERED_PROMPTS", "5551234567", AuthLevel.BASIC)));
+        assertThat(started.getNextRequiredToken()).isEqualTo(TokenType.PIN);
+
+        AuthenticateResponse afterPin = body(post(token(started.getSessionId(),
+            TokenType.PIN, "1234")));
+        assertThat(afterPin.getNextRequiredToken()).isEqualTo(TokenType.ACCOUNT_NUMBER);
+        assertThat(afterPin.getStatus()).isEqualTo(SessionStatus.COLLECTING);
+    }
+
     // ── Shipped PATH_RISK brand ──────────────────────────────────────────────
 
     @Test
@@ -172,8 +191,8 @@ class RiskPathPolicyIntegrationTest {
         // BASIC is always reachable; STANDARD's only path needs RED trust.
         LevelRule basic = rule(3, path(TokenType.ACCOUNT_NUMBER));
         TokenPath standardPath = path(TokenType.PIN);
-        standardPath.setRiskConditions(Collections.singletonList(
-            condition("TRUST_ID", RiskOperator.EQUALS, "RED")));
+        standardPath.setRiskConditions(RiskConditionGroup.allOf(Collections.singletonList(
+            condition("TRUST_ID", RiskOperator.EQUALS, "RED"))));
         registerBrand("PATH_CAP", basic, rule(3, standardPath));
     }
 
@@ -192,8 +211,8 @@ class RiskPathPolicyIntegrationTest {
     @Test
     void noEligiblePathAtAnyLevelFailsTheSession() {
         TokenPath onlyPath = path(TokenType.ACCOUNT_NUMBER);
-        onlyPath.setRiskConditions(Collections.singletonList(
-            condition("TRUST_ID", RiskOperator.EQUALS, "RED")));
+        onlyPath.setRiskConditions(RiskConditionGroup.allOf(Collections.singletonList(
+            condition("TRUST_ID", RiskOperator.EQUALS, "RED"))));
         registerBrand("PATH_BLOCK", rule(3, onlyPath), null);
 
         AuthenticateResponse body = body(post(start("PATH_BLOCK", "5551234567", AuthLevel.BASIC)));
@@ -228,8 +247,8 @@ class RiskPathPolicyIntegrationTest {
     void fallbackSwitchSkipsRiskIneligiblePaths() {
         TokenPath pinPath = path(TokenType.PIN);
         TokenPath ineligiblePath = path(TokenType.ACCOUNT_NUMBER);
-        ineligiblePath.setRiskConditions(Collections.singletonList(
-            condition("TRUST_ID", RiskOperator.EQUALS, "RED")));
+        ineligiblePath.setRiskConditions(RiskConditionGroup.allOf(Collections.singletonList(
+            condition("TRUST_ID", RiskOperator.EQUALS, "RED"))));
         TokenPath otpPath = path(TokenType.OTP);
         registerBrand("PATH_SKIP", rule(1, pinPath, ineligiblePath, otpPath), null);
 

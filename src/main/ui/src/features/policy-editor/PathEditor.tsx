@@ -1,7 +1,7 @@
 import { cn } from '../../lib/utils'
-import { Plus, Trash2, ShieldAlert } from 'lucide-react'
-import { TOKENS, promptOrder, tokenLabel } from '../../lib/ivrMeta'
-import RiskConditionEditor from '../../components/RiskConditionEditor'
+import { ArrowDown, ArrowUp, Plus, ShieldAlert, Trash2, X } from 'lucide-react'
+import { TOKENS, tokenLabel } from '../../lib/ivrMeta'
+import RiskConditionGroupEditor from '../../components/RiskConditionGroupEditor'
 import { type TokenType, type LevelRule } from '../../domain/policy/types'
 import type { LevelRiskHandlers } from './LevelRuleCard'
 
@@ -12,10 +12,13 @@ interface PathEditorProps {
   tokenChip: (active: boolean) => string
   risk: LevelRiskHandlers
   removePath: (lvl: string, pi: number) => void
+  movePath: (lvl: string, pi: number, direction: -1 | 1) => void
   setPathDesc: (lvl: string, pi: number, desc: string) => void
   toggleToken: (lvl: string, pi: number, tok: TokenType) => void
   toggleBackup: (lvl: string, pi: number, req: TokenType, alt: TokenType) => void
+  moveToken: (lvl: string, pi: number, ti: number, direction: -1 | 1) => void
   pathIndex: number
+  pathCount: number
 }
 export function PathEditor({
   level,
@@ -24,10 +27,13 @@ export function PathEditor({
   tokenChip,
   risk,
   removePath,
+  movePath,
   setPathDesc,
   toggleToken,
   toggleBackup,
+  moveToken,
   pathIndex: pi,
+  pathCount,
 }: PathEditorProps) {
   const path = rule.paths[pi]
   return (
@@ -40,25 +46,50 @@ export function PathEditor({
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-baseline gap-2 min-w-0">
           <span className="text-xs font-bold text-slate-500 uppercase tracking-wide shrink-0">
-            {pi === 0 ? 'Primary Path' : `Fallback ${pi}`}
+            {pi === 0 ? 'Primary route' : `Alternative route ${pi}`}
           </span>
-          {pi === 0 && rule.paths.length > 1 && (
-            <span className="text-[10px] font-medium text-slate-400">preferred / lightest route</span>
+          {pi === 0 && pathCount > 1 && (
+            <span className="text-[10px] font-medium text-slate-400">tried first</span>
           )}
         </div>
-        {rule.paths.length > 1 && (
+        <div className="flex items-center gap-1 shrink-0">
           <button
-            onClick={() => removePath(level, pi)}
-            className="text-slate-400 hover:text-red-600 transition-colors"
+            type="button"
+            title="Try this route earlier"
+            aria-label="Move route up"
+            disabled={pi === 0}
+            onClick={() => movePath(level, pi, -1)}
+            className="p-1 text-slate-400 transition-colors hover:text-indigo-600 disabled:opacity-30 disabled:hover:text-slate-400"
           >
-            <Trash2 size={13} />
+            <ArrowUp size={13} />
           </button>
-        )}
+          <button
+            type="button"
+            title="Try this route later"
+            aria-label="Move route down"
+            disabled={pi === pathCount - 1}
+            onClick={() => movePath(level, pi, 1)}
+            className="p-1 text-slate-400 transition-colors hover:text-indigo-600 disabled:opacity-30 disabled:hover:text-slate-400"
+          >
+            <ArrowDown size={13} />
+          </button>
+          {pathCount > 1 && (
+            <button
+              type="button"
+              title="Remove route"
+              aria-label="Remove route"
+              onClick={() => removePath(level, pi)}
+              className="p-1 text-slate-400 transition-colors hover:text-red-600"
+            >
+              <Trash2 size={13} />
+            </button>
+          )}
+        </div>
       </div>
 
       <input
         className={inputCls}
-        aria-label={pi === 0 ? 'Primary path description' : 'Fallback path ' + pi + ' description'}
+        aria-label={pi === 0 ? 'Primary route description' : 'Alternative route ' + pi + ' description'}
         placeholder="Description (e.g. Account + PIN)"
         value={path.description || ''}
         onChange={(e) => setPathDesc(level, pi, e.target.value)}
@@ -66,24 +97,75 @@ export function PathEditor({
 
       <div>
         <label className="block text-xs font-semibold text-slate-500 mb-2">
-          Required tokens in prompt order
+          Tokens the caller provides, in the order the IVR offers them
         </label>
-        <div className="flex flex-wrap gap-1.5">
-          {TOKENS.map((t) => (
-            <button
-              type="button"
-              key={t}
-              aria-pressed={path.requiredTokens.includes(t)}
-              className={tokenChip(path.requiredTokens.includes(t))}
-              onClick={() => toggleToken(level, pi, t)}
-            >
-              {tokenLabel(t)}
-            </button>
-          ))}
-        </div>
+        {path.requiredTokens.length === 0 ? (
+          <p className="text-[11px] italic text-slate-400">No tokens yet — add one below.</p>
+        ) : (
+          <ol className="space-y-1">
+            {path.requiredTokens.map((token, ti) => (
+              <li
+                key={token}
+                className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-2 py-1"
+              >
+                <span className="w-4 shrink-0 text-center text-[11px] font-bold text-slate-400">
+                  {ti + 1}
+                </span>
+                <span className="flex-1 text-sm text-slate-700">{tokenLabel(token)}</span>
+                <button
+                  type="button"
+                  title="Offer earlier"
+                  aria-label={`Move ${tokenLabel(token)} earlier`}
+                  disabled={ti === 0}
+                  onClick={() => moveToken(level, pi, ti, -1)}
+                  className="p-1 text-slate-400 transition-colors hover:text-indigo-600 disabled:opacity-30 disabled:hover:text-slate-400"
+                >
+                  <ArrowUp size={12} />
+                </button>
+                <button
+                  type="button"
+                  title="Offer later"
+                  aria-label={`Move ${tokenLabel(token)} later`}
+                  disabled={ti === path.requiredTokens.length - 1}
+                  onClick={() => moveToken(level, pi, ti, 1)}
+                  className="p-1 text-slate-400 transition-colors hover:text-indigo-600 disabled:opacity-30 disabled:hover:text-slate-400"
+                >
+                  <ArrowDown size={12} />
+                </button>
+                <button
+                  type="button"
+                  title="Remove token"
+                  aria-label={`Remove ${tokenLabel(token)}`}
+                  onClick={() => toggleToken(level, pi, token)}
+                  className="p-1 text-slate-400 transition-colors hover:text-red-600"
+                >
+                  <X size={12} />
+                </button>
+              </li>
+            ))}
+          </ol>
+        )}
+        <label className="mt-2 flex items-center gap-1 text-xs font-semibold text-indigo-600">
+          <Plus size={11} />
+          <select
+            aria-label="Add a token"
+            className="bg-transparent text-xs font-semibold text-indigo-600 focus:outline-none"
+            value=""
+            onChange={(e) => {
+              if (e.target.value) toggleToken(level, pi, e.target.value as TokenType)
+            }}
+          >
+            <option value="">Add a token…</option>
+            {TOKENS.filter((t) => !path.requiredTokens.includes(t)).map((t) => (
+              <option key={t} value={t}>
+                {tokenLabel(t)}
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
-      {promptOrder(path.requiredTokens).map((req) => (
+      {path.requiredTokens.map((req) => (
         <div key={req} className="border-t border-slate-100 pt-3">
           <label className="block text-xs font-semibold text-slate-500 mb-2">
             Backup tokens for <span className="text-slate-700">{tokenLabel(req)}</span>
@@ -119,14 +201,14 @@ export function PathEditor({
           </span>
         </div>
         <p className="text-[11px] text-slate-500 mb-2">
-          Used only when every condition holds; otherwise the next path is tried. If no path qualifies, the
-          level is
+          Used only when its conditions hold; otherwise the next route is tried. Combine conditions
+          with AND/OR. If no route qualifies, the level is
           {risk.onUnmetAction === 'REDIRECT_TO_AGENT'
             ? ' redirected to an agent.'
             : ' capped to the highest reachable lower level.'}
         </p>
-        <RiskConditionEditor
-          conditions={path.riskConditions}
+        <RiskConditionGroupEditor
+          value={path.riskConditions}
           factors={risk.factors}
           onChange={(next) => risk.setPathRiskConditions(level, pi, next)}
           emptyLabel="Always eligible — no risk gate."
@@ -183,8 +265,8 @@ export function PathEditor({
 
                 <div>
                   <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500 mb-1">When</p>
-                  <RiskConditionEditor
-                    conditions={waiver.when}
+                  <RiskConditionGroupEditor
+                    value={waiver.when}
                     factors={risk.factors}
                     onChange={(next) => risk.setWaiverConditions(level, pi, wi, next)}
                     emptyLabel="Always applies — no conditions."
@@ -199,7 +281,7 @@ export function PathEditor({
                     </p>
                   ) : (
                     <div className="flex flex-wrap gap-1.5">
-                      {promptOrder(path.requiredTokens).map((t) => (
+                      {path.requiredTokens.map((t) => (
                         <button
                           type="button"
                           key={t}

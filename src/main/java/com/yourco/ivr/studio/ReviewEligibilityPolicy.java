@@ -21,7 +21,7 @@ public final class ReviewEligibilityPolicy {
             Member member, Proposal proposal, int liveVersion) {
         List<ReviewAction> actions = eligible(member, proposal);
         if (outdated(proposal, liveVersion)) {
-            actions.retainAll(Arrays.asList(ReviewAction.WITHDRAW, ReviewAction.COMMENT));
+            actions.retainAll(Arrays.asList(ReviewAction.WITHDRAW, ReviewAction.DISCARD, ReviewAction.COMMENT));
             if (proposal.owner.equals(member.getEmail())) actions.add(ReviewAction.REBASE);
         }
         return actions;
@@ -115,7 +115,11 @@ public final class ReviewEligibilityPolicy {
             case CHANGES_REQUESTED:
                 if (mine)
                     Collections.addAll(
-                            actions, ReviewAction.SAVE, ReviewAction.SUBMIT, ReviewAction.DETAILS);
+                            actions,
+                            ReviewAction.SAVE,
+                            ReviewAction.SUBMIT,
+                            ReviewAction.DETAILS,
+                            ReviewAction.DISCARD);
                 break;
             case SUBMITTED:
                 if (reviewer)

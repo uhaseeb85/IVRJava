@@ -44,7 +44,7 @@ public final class RiskWaiverValidator {
                 }
             }
             ValidationResult whenCheck =
-                    RiskConditionValidator.validateRiskConditions(
+                    RiskConditionValidator.validateRiskConditionGroup(
                             context + " riskWaivers[" + j + "].when",
                             waiver.getWhen(),
                             definitions);

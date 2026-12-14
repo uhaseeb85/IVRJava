@@ -121,7 +121,7 @@ public class PolicyScenarioRunner {
             outcome.setPathId(path.getPathId());
             outcome.setWaiverIds(riskEvaluation.matchingWaivers(config, profile, path).stream()
                 .map(RiskWaiver::getWaiverId).filter(Objects::nonNull).collect(Collectors.toList()));
-            Set<TokenType> required = riskEvaluation.effectiveRequiredTokens(config, profile, path);
+            List<TokenType> required = riskEvaluation.effectiveRequiredTokens(config, profile, path);
             boolean exhausted = false;
             while (true) {
                 TokenType slot = TokenSlotResolver.findNextRequired(session.getValidatedTokens(), required);

@@ -1,8 +1,12 @@
-import { toggleAlternative } from '../domain/policy/paths'
+import { movePath as reorderPaths, moveToken, toggleAlternative } from '../domain/policy/paths'
 import { cn } from '../lib/utils'
-import { type RiskCondition, type RiskFactorDefinition, type RiskPolicy, type RiskWaiver } from '../lib/api'
+import {
+  type RiskConditionGroup,
+  type RiskFactorDefinition,
+  type RiskPolicy,
+  type RiskWaiver,
+} from '../lib/api'
 import { editorInputCls as inputCls } from '../lib/styles'
-import { promptOrder } from '../lib/ivrMeta'
 import { type BrandConfig, type TokenType, type LevelRule } from '../domain/policy/types'
 import { freshFactor, normaliseRisk, pruneFactorReferences } from '../domain/policy/edits'
 import { BrandRiskPolicyCard, type RiskPolicyHandlers } from '../features/policy-editor/BrandRiskPolicyCard'
@@ -10,7 +14,7 @@ import { LevelRuleCard, type LevelRiskHandlers } from '../features/policy-editor
 
 const freshRule = (): LevelRule => ({
   paths: [
-    { pathId: crypto.randomUUID(), pathIndex: 0, description: '', requiredTokens: [], backupTokens: null },
+    { pathId: crypto.randomUUID(), description: '', requiredTokens: [], backupTokens: null },
   ],
   maxRetriesPerToken: 3,
   lockoutSeconds: 0,
@@ -46,7 +50,6 @@ export default function BrandEditor({
   const addPath = (lvl: string) => {
     setCfg((c) => {
       const paths = c.levelRules[lvl].paths
-      const newIdx = paths.length
       return {
         ...c,
         levelRules: {
@@ -57,7 +60,6 @@ export default function BrandEditor({
               ...paths,
               {
                 pathId: crypto.randomUUID(),
-                pathIndex: newIdx,
                 description: '',
                 requiredTokens: [],
                 backupTokens: null,
@@ -76,8 +78,18 @@ export default function BrandEditor({
         ...c.levelRules,
         [lvl]: {
           ...c.levelRules[lvl],
-          paths: c.levelRules[lvl].paths.filter((_, i) => i !== pi).map((p, i) => ({ ...p, pathIndex: i })),
+          paths: c.levelRules[lvl].paths.filter((_, i) => i !== pi),
         },
+      },
+    }))
+  }
+
+  const movePathAt = (lvl: string, pi: number, direction: -1 | 1) => {
+    setCfg((c) => ({
+      ...c,
+      levelRules: {
+        ...c.levelRules,
+        [lvl]: { ...c.levelRules[lvl], paths: reorderPaths(c.levelRules[lvl].paths, pi, direction) },
       },
     }))
   }
@@ -94,9 +106,10 @@ export default function BrandEditor({
       const paths = c.levelRules[lvl].paths.map((p, i) => {
         if (i !== pi) return p
         const has = p.requiredTokens.includes(tok)
-        const requiredTokens = promptOrder(
-          has ? p.requiredTokens.filter((t) => t !== tok) : [...p.requiredTokens, tok],
-        )
+        // New tokens are appended: the author's order is the prompt order the engine uses.
+        const requiredTokens = has
+          ? p.requiredTokens.filter((t) => t !== tok)
+          : [...p.requiredTokens, tok]
         const backupTokens =
           has && p.backupTokens
             ? (() => {
@@ -126,6 +139,16 @@ export default function BrandEditor({
         if (i !== pi) return p
         return toggleAlternative(p, req, alt)
       })
+      return { ...c, levelRules: { ...c.levelRules, [lvl]: { ...c.levelRules[lvl], paths } } }
+    })
+  }
+
+  /** Moves a token within a path's prompt order. */
+  const moveTokenAt = (lvl: string, pi: number, ti: number, direction: -1 | 1) => {
+    setCfg((c) => {
+      const paths = c.levelRules[lvl].paths.map((p, i) =>
+        i === pi ? { ...p, requiredTokens: moveToken(p.requiredTokens, ti, direction) } : p,
+      )
       return { ...c, levelRules: { ...c.levelRules, [lvl]: { ...c.levelRules[lvl], paths } } }
     })
   }
@@ -167,14 +190,18 @@ export default function BrandEditor({
     })
   }
 
-  const setLevelRiskRequirements = (lvl: string, conditions: RiskCondition[] | undefined) => {
+  const setLevelRiskRequirements = (lvl: string, conditions: RiskConditionGroup | undefined) => {
     setCfg((c) => ({
       ...c,
       levelRules: { ...c.levelRules, [lvl]: { ...c.levelRules[lvl], riskRequirements: conditions } },
     }))
   }
 
-  const setPathRiskConditions = (lvl: string, pi: number, conditions: RiskCondition[] | undefined) => {
+  const setPathRiskConditions = (
+    lvl: string,
+    pi: number,
+    conditions: RiskConditionGroup | undefined,
+  ) => {
     setCfg((c) => {
       const paths = c.levelRules[lvl].paths.map((p, i) =>
         i === pi ? { ...p, riskConditions: conditions } : p,
@@ -226,7 +253,7 @@ export default function BrandEditor({
     lvl: string,
     pi: number,
     wi: number,
-    conditions: RiskCondition[] | undefined,
+    conditions: RiskConditionGroup | undefined,
   ) => {
     updateWaiver(lvl, pi, wi, { when: conditions })
   }
@@ -293,9 +320,11 @@ export default function BrandEditor({
       setLevelField={setLevelField}
       addPath={addPath}
       removePath={removePath}
+      movePath={movePathAt}
       setPathDesc={setPathDesc}
       toggleToken={toggleToken}
       toggleBackup={toggleBackup}
+      moveToken={moveTokenAt}
     />
   )
 }

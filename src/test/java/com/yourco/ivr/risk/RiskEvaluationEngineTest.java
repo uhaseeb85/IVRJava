@@ -1,10 +1,13 @@
 package com.yourco.ivr.risk;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.yourco.ivr.domain.RiskProfile;
 import com.yourco.ivr.domain.RiskSignalSource;
 import com.yourco.ivr.domain.TokenType;
 import com.yourco.ivr.domain.config.BrandAuthConfig;
+import com.yourco.ivr.domain.config.ConditionMatch;
 import com.yourco.ivr.domain.config.RiskCondition;
+import com.yourco.ivr.domain.config.RiskConditionGroup;
 import com.yourco.ivr.domain.config.RiskFactorDefinition;
 import com.yourco.ivr.domain.config.RiskOperator;
 import com.yourco.ivr.domain.config.RiskPolicyConfig;
@@ -198,7 +201,7 @@ class RiskEvaluationEngineTest {
         path.setRequiredTokens(Arrays.asList(TokenType.ACCOUNT_NUMBER, TokenType.PIN));
 
         RiskWaiver waiver = new RiskWaiver();
-        waiver.setWhen(when);
+        waiver.setWhen(when == null ? null : RiskConditionGroup.allOf(when));
         waiver.setWaivedTokens(Arrays.asList(waived));
         path.setRiskWaivers(Collections.singletonList(waiver));
         return path;
@@ -210,7 +213,7 @@ class RiskEvaluationEngineTest {
             condition("TRUST_ID", RiskOperator.EQUALS, "GREEN"),
             condition("SLX_SCORE", RiskOperator.GREATER_OR_EQUAL, "3")), TokenType.PIN);
 
-        Set<TokenType> effective = engine.effectiveRequiredTokens(CONFIG,
+        List<TokenType> effective = engine.effectiveRequiredTokens(CONFIG,
             profile("TRUST_ID", "GREEN", "SLX_SCORE", "5"), path);
 
         assertThat(effective).containsExactly(TokenType.ACCOUNT_NUMBER);
@@ -222,7 +225,7 @@ class RiskEvaluationEngineTest {
             condition("TRUST_ID", RiskOperator.EQUALS, "GREEN"),
             condition("SLX_SCORE", RiskOperator.GREATER_OR_EQUAL, "3")), TokenType.PIN);
 
-        Set<TokenType> effective = engine.effectiveRequiredTokens(CONFIG,
+        List<TokenType> effective = engine.effectiveRequiredTokens(CONFIG,
             profile("TRUST_ID", "GREEN", "SLX_SCORE", "0"), path);
 
         assertThat(effective).containsExactlyInAnyOrder(TokenType.ACCOUNT_NUMBER, TokenType.PIN);
@@ -232,7 +235,7 @@ class RiskEvaluationEngineTest {
     void unconditionalWaiverAlwaysApplies() {
         TokenPath path = pathWithWaiver(null, TokenType.ACCOUNT_NUMBER, TokenType.PIN);
 
-        Set<TokenType> effective = engine.effectiveRequiredTokens(CONFIG, profile(), path);
+        List<TokenType> effective = engine.effectiveRequiredTokens(CONFIG, profile(), path);
 
         assertThat(effective).isEmpty();
     }
@@ -252,7 +255,7 @@ class RiskEvaluationEngineTest {
     private static TokenPath pathWithConditions(List<RiskCondition> conditions) {
         TokenPath path = new TokenPath();
         path.setRequiredTokens(Collections.singletonList(TokenType.ACCOUNT_NUMBER));
-        path.setRiskConditions(conditions);
+        path.setRiskConditions(conditions == null ? null : RiskConditionGroup.allOf(conditions));
         return path;
     }
 
@@ -279,5 +282,111 @@ class RiskEvaluationEngineTest {
     @Test
     void nullPathIsNotEligible() {
         assertThat(engine.isPathEligible(CONFIG, profile(), null)).isFalse();
+    }
+
+    // ── AND / OR groups ──────────────────────────────────────────────────────
+
+    private static RiskConditionGroup anyOf(RiskCondition... conditions) {
+        return RiskConditionGroup.anyOf(Arrays.asList(conditions));
+    }
+
+    @Test
+    void anyGroupPassesWhenOneAlternativeHolds() {
+        RiskConditionGroup group = anyOf(
+            condition("TRUST_ID", RiskOperator.EQUALS, "GREEN"),
+            condition("SLX_SCORE", RiskOperator.GREATER_OR_EQUAL, "3"));
+
+        assertThat(engine.matchesGroup(CONFIG, group,
+            profile("TRUST_ID", "RED", "SLX_SCORE", "4"))).isTrue();
+        assertThat(engine.matchesGroup(CONFIG, group,
+            profile("TRUST_ID", "RED", "SLX_SCORE", "1"))).isFalse();
+    }
+
+    @Test
+    void failedAnyGroupDescribesEveryAlternative() {
+        RiskConditionGroup group = anyOf(
+            condition("TRUST_ID", RiskOperator.EQUALS, "GREEN"),
+            condition("SLX_SCORE", RiskOperator.GREATER_OR_EQUAL, "3"));
+
+        assertThat(engine.unmetConditions(CONFIG, group, profile("TRUST_ID", "RED", "SLX_SCORE", "1")))
+            .singleElement()
+            .asString()
+            .startsWith("none of (")
+            .contains("TRUST_ID EQUALS GREEN")
+            .contains(" OR ")
+            .contains("SLX_SCORE GREATER_OR_EQUAL 3");
+    }
+
+    @Test
+    void nestedGroupsExpressAllOfOnePlusAnyOfAnother() {
+        // (TRUST_ID = GREEN AND SLX >= 3) OR ANI_MATCH = MATCH
+        RiskConditionGroup all = RiskConditionGroup.allOf(Arrays.asList(
+            condition("TRUST_ID", RiskOperator.EQUALS, "GREEN"),
+            condition("SLX_SCORE", RiskOperator.GREATER_OR_EQUAL, "3")));
+
+        RiskConditionGroup any = anyOf(condition("ANI_MATCH", RiskOperator.EQUALS, "MATCH"));
+        any.setGroups(Collections.singletonList(all));
+
+        assertThat(engine.matchesGroup(CONFIG, any,
+            profile("TRUST_ID", "GREEN", "SLX_SCORE", "3"))).isTrue();
+        assertThat(engine.matchesGroup(CONFIG, any, profile("ANI_MATCH", "MATCH"))).isTrue();
+        assertThat(engine.matchesGroup(CONFIG, any,
+            profile("TRUST_ID", "GREEN", "SLX_SCORE", "1", "ANI_MATCH", "NO_MATCH"))).isFalse();
+    }
+
+    @Test
+    void allGroupStillReportsEachFailingCondition() {
+        RiskConditionGroup group = RiskConditionGroup.allOf(Arrays.asList(
+            condition("TRUST_ID", RiskOperator.EQUALS, "GREEN"),
+            condition("SLX_SCORE", RiskOperator.GREATER_OR_EQUAL, "3")));
+
+        assertThat(engine.unmetConditions(CONFIG, group, profile("TRUST_ID", "RED", "SLX_SCORE", "1")))
+            .containsExactly("TRUST_ID EQUALS GREEN", "SLX_SCORE GREATER_OR_EQUAL 3");
+    }
+
+    @Test
+    void effectiveRequirementsKeepConfiguredPromptOrder() {
+        TokenPath path = new TokenPath();
+        path.setRequiredTokens(Arrays.asList(TokenType.PIN, TokenType.ACCOUNT_NUMBER));
+
+        assertThat(engine.effectiveRequiredTokens(CONFIG, profile(), path))
+            .containsExactly(TokenType.PIN, TokenType.ACCOUNT_NUMBER);
+    }
+
+    @Test
+    void legacyConditionArrayIsReadAsAnAllGroup() throws Exception {
+        String json = "[{\"factor\":\"TRUST_ID\",\"operator\":\"EQUALS\",\"value\":\"GREEN\"}]";
+
+        RiskConditionGroup group = new ObjectMapper().readValue(json, RiskConditionGroup.class);
+
+        assertThat(group.getMatch()).isEqualTo(ConditionMatch.ALL);
+        assertThat(group.getConditions()).singleElement()
+            .extracting(RiskCondition::getFactor).isEqualTo("TRUST_ID");
+    }
+
+    @Test
+    void simpleAllGroupIsWrittenBackAsAnArray() throws Exception {
+        RiskConditionGroup group = RiskConditionGroup.allOf(Collections.singletonList(
+            condition("TRUST_ID", RiskOperator.EQUALS, "GREEN")));
+
+        String json = new ObjectMapper().writeValueAsString(group);
+
+        assertThat(json).startsWith("[").endsWith("]").contains("\"TRUST_ID\"");
+    }
+
+    @Test
+    void nestedGroupRoundTripsThroughJson() throws Exception {
+        RiskConditionGroup any = anyOf(condition("ANI_MATCH", RiskOperator.EQUALS, "MATCH"));
+        any.setGroups(Collections.singletonList(RiskConditionGroup.allOf(Collections.singletonList(
+            condition("TRUST_ID", RiskOperator.EQUALS, "GREEN")))));
+
+        ObjectMapper mapper = new ObjectMapper();
+        RiskConditionGroup restored = mapper.readValue(mapper.writeValueAsString(any),
+            RiskConditionGroup.class);
+
+        assertThat(restored.getMatch()).isEqualTo(ConditionMatch.ANY);
+        assertThat(restored.getGroups()).hasSize(1);
+        assertThat(restored.getGroups().get(0).getMatch()).isEqualTo(ConditionMatch.ALL);
+        assertThat(engine.matchesGroup(CONFIG, restored, profile("ANI_MATCH", "MATCH"))).isTrue();
     }
 }

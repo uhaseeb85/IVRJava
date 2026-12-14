@@ -1,5 +1,6 @@
 import type { AuthPath, BrandConfig } from '../domain/policy/types'
-import { describeGroup, describeRule, label } from './policyReview.ts'
+import { describeRisk, describeRule, label } from './policyReview.ts'
+import { isEmptyGroup } from './api.ts'
 
 export type PolicyChange = {label:string; from:string; to:string; page:string; section?:string}
 
@@ -14,12 +15,12 @@ export function summarizePolicy(before:BrandConfig|undefined, after:BrandConfig)
     if (!policy.levelDetermination) return 'The IVR supplies the target level'
     return 'First matching rule, otherwise '+label(policy.levelDetermination.defaultLevel)
   }
-  const conditions=(path:AuthPath)=>path.riskConditions?.length?describeGroup({riskConditions:path.riskConditions}):'Always eligible'
+  const conditions=(path:AuthPath)=>isEmptyGroup(path.riskConditions)?'Always eligible':describeRisk(path.riskConditions)
   const tokens=(list:string[])=>list.map(label).join(' → ')||'No tokens'
   const backups=(path:AuthPath)=>Object.entries(path.backupTokens||{}).sort(([a],[b])=>a.localeCompare(b))
     .map(([required,choices])=>label(required)+': '+choices.map(label).join(', ')).join(' · ')||'No backup tokens'
   const waivers=(path:AuthPath)=>(path.riskWaivers||[]).map(waiver=>
-    'Skip '+waiver.waivedTokens.map(label).join(', ')+' when '+describeGroup({riskConditions:waiver.when})).join(' · ')||'No token waivers'
+    'Skip '+waiver.waivedTokens.map(label).join(', ')+' when '+(isEmptyGroup(waiver.when)?'always':describeRisk(waiver.when))).join(' · ')||'No token waivers'
   add('Starting level',describeStart(before),describeStart(after),'rules')
   const orderedRules=(policy?:BrandConfig)=>policy?.levelDetermination?.rules?.map(describeRule).join(' · ')||'No decision rules'
   add('Decision rule order and conditions',orderedRules(before),orderedRules(after),'rules')
@@ -52,9 +53,9 @@ export function summarizePolicy(before:BrandConfig|undefined, after:BrandConfig)
     add(levelName+' retry limits',attempts(old),attempts(next),'library',level)
     const lockout=(rule:typeof old)=>rule?.lockoutSeconds?rule.lockoutSeconds+' seconds':'No lockout delay'
     add(levelName+' lockout delay',lockout(old),lockout(next),'library',level)
-    if (old?.riskRequirements?.length||next?.riskRequirements?.length) {
-      add(levelName+' requirements',describeGroup({riskConditions:old?.riskRequirements}),
-        describeGroup({riskConditions:next?.riskRequirements}),'library',level)
+    if (!isEmptyGroup(old?.riskRequirements)||!isEmptyGroup(next?.riskRequirements)) {
+      add(levelName+' requirements',describeRisk(old?.riskRequirements),
+        describeRisk(next?.riskRequirements),'library',level)
     }
     const previousPaths=new Map((old?.paths||[]).map((path,index)=>[path.pathId||'position-'+index,path]))
     const proposedPaths=new Map((next?.paths||[]).map((path,index)=>[path.pathId||'position-'+index,path]))

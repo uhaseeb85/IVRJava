@@ -9,6 +9,7 @@ import com.yourco.ivr.domain.config.LevelDeterminationConfig;
 import com.yourco.ivr.domain.config.LevelRule;
 import com.yourco.ivr.domain.config.LevelSelectionRule;
 import com.yourco.ivr.domain.config.RiskCondition;
+import com.yourco.ivr.domain.config.RiskConditionGroup;
 import com.yourco.ivr.domain.config.RiskFactorDefinition;
 import com.yourco.ivr.domain.config.RiskOperator;
 import com.yourco.ivr.domain.config.RiskPolicyConfig;
@@ -54,7 +55,6 @@ class BrandServiceValidationTest {
         Map<AuthLevel, LevelRule> rules = new LinkedHashMap<>();
         for (AuthLevel level : levels) {
             TokenPath path = new TokenPath();
-            path.setPathIndex(0);
             path.setRequiredTokens(Collections.singletonList(
                 level == AuthLevel.BASIC
                     ? com.yourco.ivr.domain.TokenType.ACCOUNT_NUMBER
@@ -252,8 +252,8 @@ class BrandServiceValidationTest {
     void builtInRiskRequirementIsAccepted() {
         BrandAuthConfig config = validBaseConfig();
         config.getLevelRules().get(AuthLevel.STANDARD)
-            .setRiskRequirements(Collections.singletonList(
-                riskCondition("TRUST_ID", RiskOperator.EQUALS, "GREEN")));
+            .setRiskRequirements(RiskConditionGroup.allOf(Collections.singletonList(
+                riskCondition("TRUST_ID", RiskOperator.EQUALS, "GREEN"))));
 
         ValidationResult result = brandService.validate(config);
         assertTrue(result.isValid(), result.getMessage());
@@ -263,8 +263,8 @@ class BrandServiceValidationTest {
     void unknownRiskFactorIsRejected() {
         BrandAuthConfig config = validBaseConfig();
         config.getLevelRules().get(AuthLevel.STANDARD)
-            .setRiskRequirements(Collections.singletonList(
-                riskCondition("NOT_DECLARED", RiskOperator.EQUALS, "TRUE")));
+            .setRiskRequirements(RiskConditionGroup.allOf(Collections.singletonList(
+                riskCondition("NOT_DECLARED", RiskOperator.EQUALS, "TRUE"))));
 
         assertFalse(brandService.validate(config).isValid());
     }
@@ -273,8 +273,8 @@ class BrandServiceValidationTest {
     void enumeratedValueOutsideDomainIsRejected() {
         BrandAuthConfig config = validBaseConfig();
         config.getLevelRules().get(AuthLevel.STANDARD)
-            .setRiskRequirements(Collections.singletonList(
-                riskCondition("TRUST_ID", RiskOperator.EQUALS, "PURPLE")));
+            .setRiskRequirements(RiskConditionGroup.allOf(Collections.singletonList(
+                riskCondition("TRUST_ID", RiskOperator.EQUALS, "PURPLE"))));
 
         assertFalse(brandService.validate(config).isValid());
     }
@@ -283,8 +283,8 @@ class BrandServiceValidationTest {
     void numericOperatorOnEnumeratedFactorIsRejected() {
         BrandAuthConfig config = validBaseConfig();
         config.getLevelRules().get(AuthLevel.STANDARD)
-            .setRiskRequirements(Collections.singletonList(
-                riskCondition("TRUST_ID", RiskOperator.GREATER_THAN, "1")));
+            .setRiskRequirements(RiskConditionGroup.allOf(Collections.singletonList(
+                riskCondition("TRUST_ID", RiskOperator.GREATER_THAN, "1"))));
 
         assertFalse(brandService.validate(config).isValid());
     }
@@ -293,8 +293,8 @@ class BrandServiceValidationTest {
     void numericConditionOutsideFactorRangeIsRejected() {
         BrandAuthConfig config = validBaseConfig();
         config.getLevelRules().get(AuthLevel.STANDARD)
-            .setRiskRequirements(Collections.singletonList(
-                riskCondition("SLX_SCORE", RiskOperator.GREATER_OR_EQUAL, "9")));
+            .setRiskRequirements(RiskConditionGroup.allOf(Collections.singletonList(
+                riskCondition("SLX_SCORE", RiskOperator.GREATER_OR_EQUAL, "9"))));
 
         assertFalse(brandService.validate(config).isValid());
     }
@@ -306,8 +306,8 @@ class BrandServiceValidationTest {
             RiskValueType.ENUMERATED, Arrays.asList("LOW", "HIGH"), "LOW")));
         BrandAuthConfig config = configWithRisk(risk);
         config.getLevelRules().get(AuthLevel.STANDARD)
-            .setRiskRequirements(Collections.singletonList(
-                riskCondition("DEVICE_TRUST", RiskOperator.EQUALS, "HIGH")));
+            .setRiskRequirements(RiskConditionGroup.allOf(Collections.singletonList(
+                riskCondition("DEVICE_TRUST", RiskOperator.EQUALS, "HIGH"))));
 
         ValidationResult result = brandService.validate(config);
         assertTrue(result.isValid(), result.getMessage());
@@ -357,8 +357,8 @@ class BrandServiceValidationTest {
         TokenPath path = config.getLevelRules().get(AuthLevel.STANDARD).getPaths().get(0); // requires PIN
         RiskWaiver waiver = new RiskWaiver();
         waiver.setWaivedTokens(Collections.singletonList(TokenType.PIN));
-        waiver.setWhen(Collections.singletonList(
-            riskCondition("SLX_SCORE", RiskOperator.GREATER_OR_EQUAL, "3")));
+        waiver.setWhen(RiskConditionGroup.allOf(Collections.singletonList(
+            riskCondition("SLX_SCORE", RiskOperator.GREATER_OR_EQUAL, "3"))));
         path.setRiskWaivers(Collections.singletonList(waiver));
 
         ValidationResult result = brandService.validate(config);
@@ -384,8 +384,8 @@ class BrandServiceValidationTest {
     void validPathRiskConditionsAreAccepted() {
         BrandAuthConfig config = validBaseConfig();
         config.getLevelRules().get(AuthLevel.BASIC).getPaths().get(0)
-            .setRiskConditions(Collections.singletonList(
-                riskCondition("TRUST_ID", RiskOperator.EQUALS, "GREEN")));
+            .setRiskConditions(RiskConditionGroup.allOf(Collections.singletonList(
+                riskCondition("TRUST_ID", RiskOperator.EQUALS, "GREEN"))));
 
         ValidationResult result = brandService.validate(config);
         assertTrue(result.isValid(), result.getMessage());
@@ -395,8 +395,8 @@ class BrandServiceValidationTest {
     void pathRiskConditionWithUnknownFactorIsRejected() {
         BrandAuthConfig config = validBaseConfig();
         config.getLevelRules().get(AuthLevel.BASIC).getPaths().get(0)
-            .setRiskConditions(Collections.singletonList(
-                riskCondition("NOT_DECLARED", RiskOperator.EQUALS, "TRUE")));
+            .setRiskConditions(RiskConditionGroup.allOf(Collections.singletonList(
+                riskCondition("NOT_DECLARED", RiskOperator.EQUALS, "TRUE"))));
 
         assertFalse(brandService.validate(config).isValid());
     }
@@ -405,9 +405,84 @@ class BrandServiceValidationTest {
     void pathRiskConditionWithNumericOperatorOnEnumIsRejected() {
         BrandAuthConfig config = validBaseConfig();
         config.getLevelRules().get(AuthLevel.BASIC).getPaths().get(0)
-            .setRiskConditions(Collections.singletonList(
-                riskCondition("TRUST_ID", RiskOperator.GREATER_THAN, "1")));
+            .setRiskConditions(RiskConditionGroup.allOf(Collections.singletonList(
+                riskCondition("TRUST_ID", RiskOperator.GREATER_THAN, "1"))));
 
         assertFalse(brandService.validate(config).isValid());
+    }
+
+    @Test
+    void nestedAnyGroupWithValidConditionsIsAccepted() {
+        RiskConditionGroup any = RiskConditionGroup.anyOf(Collections.singletonList(
+            riskCondition("TRUST_ID", RiskOperator.EQUALS, "GREEN")));
+        any.setGroups(Collections.singletonList(RiskConditionGroup.allOf(Arrays.asList(
+            riskCondition("SLX_SCORE", RiskOperator.GREATER_OR_EQUAL, "3"),
+            riskCondition("ANI_MATCH", RiskOperator.EQUALS, "MATCH")))));
+
+        BrandAuthConfig config = validBaseConfig();
+        config.getLevelRules().get(AuthLevel.STANDARD).setRiskRequirements(any);
+
+        ValidationResult result = brandService.validate(config);
+        assertTrue(result.isValid(), result.getMessage());
+    }
+
+    @Test
+    void emptyAnyGroupIsRejected() {
+        RiskConditionGroup emptyAny = new RiskConditionGroup();
+        emptyAny.setMatch(com.yourco.ivr.domain.config.ConditionMatch.ANY);
+
+        BrandAuthConfig config = validBaseConfig();
+        config.getLevelRules().get(AuthLevel.STANDARD).setRiskRequirements(emptyAny);
+
+        ValidationResult result = brandService.validate(config);
+        assertFalse(result.isValid());
+        assertTrue(result.getMessage().contains("(ANY) must define at least one condition or group"));
+    }
+
+    @Test
+    void invalidConditionInsideNestedGroupIsRejectedWithItsPath() {
+        RiskConditionGroup any = RiskConditionGroup.anyOf(Collections.singletonList(
+            riskCondition("TRUST_ID", RiskOperator.EQUALS, "PURPLE")));
+
+        BrandAuthConfig config = validBaseConfig();
+        config.getLevelRules().get(AuthLevel.STANDARD).setRiskRequirements(any);
+
+        ValidationResult result = brandService.validate(config);
+        assertFalse(result.isValid());
+        assertTrue(result.getMessage().contains("riskRequirements[0]"), result.getMessage());
+    }
+
+    @Test
+    void backupForATokenThatIsNotRequiredIsRejected() {
+        BrandAuthConfig config = validBaseConfig();
+        config.getLevelRules().get(AuthLevel.STANDARD).getPaths().get(0)
+            .setBackupTokens(Collections.singletonMap(TokenType.OTP,
+                Collections.singletonList(TokenType.SSN_LAST4)));
+
+        ValidationResult result = brandService.validate(config);
+        assertFalse(result.isValid());
+        assertTrue(result.getMessage().contains("not one of its required tokens"), result.getMessage());
+    }
+
+    @Test
+    void backupThatDuplicatesARequiredTokenIsRejected() {
+        BrandAuthConfig config = validBaseConfig();
+        TokenPath path = config.getLevelRules().get(AuthLevel.STANDARD).getPaths().get(0);
+        path.setRequiredTokens(Arrays.asList(TokenType.PIN, TokenType.OTP));
+        path.setBackupTokens(Collections.singletonMap(TokenType.PIN,
+            Collections.singletonList(TokenType.OTP)));
+
+        assertFalse(brandService.validate(config).isValid());
+    }
+
+    @Test
+    void aBackupForARequiredTokenWithADistinctAlternativeIsAccepted() {
+        BrandAuthConfig config = validBaseConfig();
+        config.getLevelRules().get(AuthLevel.STANDARD).getPaths().get(0)
+            .setBackupTokens(Collections.singletonMap(TokenType.PIN,
+                Collections.singletonList(TokenType.SSN_LAST4)));
+
+        ValidationResult result = brandService.validate(config);
+        assertTrue(result.isValid(), result.getMessage());
     }
 }

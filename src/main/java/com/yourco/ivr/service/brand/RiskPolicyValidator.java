@@ -58,7 +58,7 @@ public final class RiskPolicyValidator {
                     continue;
                 }
                 ValidationResult reqCheck =
-                        RiskConditionValidator.validateRiskConditions(
+                        RiskConditionValidator.validateRiskConditionGroup(
                                 "level " + entry.getKey() + " riskRequirements",
                                 rule.getRiskRequirements(),
                                 definitions);
@@ -69,7 +69,7 @@ public final class RiskPolicyValidator {
                     for (int i = 0; i < rule.getPaths().size(); i++) {
                         TokenPath path = rule.getPaths().get(i);
                         ValidationResult conditionCheck =
-                                RiskConditionValidator.validateRiskConditions(
+                                RiskConditionValidator.validateRiskConditionGroup(
                                         "level "
                                                 + entry.getKey()
                                                 + " path "

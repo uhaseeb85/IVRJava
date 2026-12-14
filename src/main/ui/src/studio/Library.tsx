@@ -1,9 +1,9 @@
-import { movePath } from '../domain/policy/paths'
 import { useState } from 'react'
-import { ArrowDown, ArrowUp, Search } from 'lucide-react'
+import { Search } from 'lucide-react'
 import BrandEditor from '../pages/BrandEditor'
 import type { BrandConfig } from '../domain/policy/types'
-import { describeGroup, label, type Review } from '../lib/policyReview'
+import { describeGroup, describeRisk, label, type Review } from '../lib/policyReview'
+import { isEmptyGroup } from '../lib/api'
 
 interface Props {
   developer: boolean
@@ -35,19 +35,18 @@ export default function Library({
       [r, ...(r.alternatives || [])].map((group, i) => ({
         name:
           (r.description || 'Rule ' + (index + 1)) +
-          (i ? ' · Alternative ' + i : '') +
-          (r.requirementId ? ' · ' + r.requirementId : ''),
+          (i ? ' · Alternative ' + i : ''),
         text: describeGroup(group),
         open: () => editRule(index),
       })),
     ),
     ...Object.entries(policy.levelRules).flatMap(([level, rule]) => {
       const entry = (name: string, riskConditions: typeof rule.riskRequirements) =>
-        riskConditions?.length
+        !isEmptyGroup(riskConditions)
           ? [
               {
                 name: label(level) + ' · ' + name,
-                text: describeGroup({ riskConditions }),
+                text: describeRisk(riskConditions),
                 open: () => choose(level),
               },
             ]
@@ -63,10 +62,6 @@ export default function Library({
       ]
     }),
   ].filter((c) => (c.name + ' ' + c.text).toLowerCase().includes(search.toLowerCase()))
-  function move(index: number, direction: number) {
-    const paths = movePath(current.paths, index, direction)
-    update({ ...policy, levelRules: { ...policy.levelRules, [section]: { ...current, paths } } })
-  }
   return (
     <div className="stack">
       {!catalog && (
@@ -169,30 +164,11 @@ export default function Library({
           )}
           {current && (
             <div className="box pad stack">
-              <h2>Path order and attempt limits</h2>
-              {current.paths.map((path, i) => (
-                <div className="line" key={i}>
-                  <span>
-                    {i + 1}. {path.description || 'Untitled path'}
-                  </span>
-                  <button
-                    className="icon push"
-                    disabled={!i}
-                    title="Earlier path"
-                    onClick={() => move(i, -1)}
-                  >
-                    <ArrowUp />
-                  </button>
-                  <button
-                    className="icon"
-                    disabled={i === current.paths.length - 1}
-                    title="Later path"
-                    onClick={() => move(i, 1)}
-                  >
-                    <ArrowDown />
-                  </button>
-                </div>
-              ))}
+              <h2>Attempt limits</h2>
+              <p className="sub">
+                Routes are ordered inside each level: the primary route is tried first, then each
+                alternative route in turn. Override the failed attempts allowed for a token below.
+              </p>
               <details>
                 <summary>Override failed attempts by token</summary>
                 <div className="fields mt-3">

@@ -18,5 +18,6 @@ public enum ReviewAction {
     PUBLISH,
     REJECT,
     WITHDRAW,
+    DISCARD,
     REOPEN
 }

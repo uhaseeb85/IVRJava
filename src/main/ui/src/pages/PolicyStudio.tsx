@@ -30,6 +30,7 @@ import { requestTask } from '../lib/requestTask'
 import { Discussion } from '../studio/Collaboration'
 import { Impact, Versions } from '../studio/Review'
 import type { BrandConfig } from '../domain/policy/types'
+import { validateBrand } from '../lib/api'
 
 const titles = Object.fromEntries([...releasePages, ...policyPages])
 const outcomes: Record<string, string> = {
@@ -163,6 +164,11 @@ export default function PolicyStudio({
     setMessage('')
     const next = await request(action, fields)
     if (next) {
+      if (action === 'DISCARD') {
+        setMessage('Draft discarded.')
+        location.hash = '#brands'
+        return true
+      }
       refresh()
       if ((action === 'START' || action === 'RESTORE') && next.request) {
         location.hash = pageHref(action === 'RESTORE' ? 'impact' : page, brand, section, {
@@ -249,6 +255,21 @@ export default function PolicyStudio({
                 : message || (cr ? 'Saved' : '')}
           </small>
           <span className="grow" />
+          <button
+            className="link"
+            disabled={busy}
+            onClick={async () => {
+              setMessage('')
+              try {
+                const result = await validateBrand(doc.policy)
+                setMessage(result.valid ? 'Policy checks out.' : result.message || 'Policy needs work.')
+              } catch (err) {
+                setMessage(err instanceof Error ? err.message : 'Could not validate the policy.')
+              }
+            }}
+          >
+            Check policy
+          </button>
           {cr && (
             <>
               <a className="link" href={requestLink(cr.id, brand, 'discussion', { from })}>
@@ -259,6 +280,24 @@ export default function PolicyStudio({
               </a>
             </>
           )}
+          {cr &&
+            (cr.status === 'DRAFT' || cr.status === 'CHANGES_REQUESTED') &&
+            review.actions?.includes('DISCARD') && (
+              <button
+                className="link"
+                disabled={busy}
+                onClick={() => {
+                  if (
+                    confirm(
+                      'Discard this draft permanently? Everyone working on it will lose the changes.',
+                    )
+                  )
+                    void act('DISCARD')
+                }}
+              >
+                Discard draft
+              </button>
+            )}
           <button
             className="icon"
             title="Undo"

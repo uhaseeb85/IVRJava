@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { pruneFactorReferences } from '../src/domain/policy/edits.ts'
 import { policyChecklist } from '../src/domain/policy/checklist.ts'
-import { movePath, toggleAlternative } from '../src/domain/policy/paths.ts'
+import { movePath, moveToken, toggleAlternative } from '../src/domain/policy/paths.ts'
 import {
   loadDraft,
   editDraft,
@@ -29,30 +29,49 @@ test('removing a signal cleans all references and drops a waiver that loses its 
   const edited = pruneFactorReferences(policy, ' device ')
   const level = edited.levelRules.STANDARD
   const rule = edited.levelDetermination.rules[0]
-  for (const conditions of [
-    level.riskRequirements,
-    level.paths[0].riskConditions,
-    rule.riskConditions,
-    rule.alternatives[0].riskConditions,
+  // Level and path conditions are normalised to groups; decision rules keep flat arrays.
+  assert.deepEqual(level.riskRequirements, { match: 'ALL', conditions: [keep] })
+  assert.deepEqual(level.paths[0].riskConditions, { match: 'ALL', conditions: [keep] })
+  assert.deepEqual(rule.riskConditions, [keep])
+  assert.deepEqual(rule.alternatives[0].riskConditions, [keep])
+  assert.deepEqual(level.paths[0].riskWaivers, [
+    { when: { match: 'ALL', conditions: [keep] } },
   ])
-    assert.deepEqual(conditions, [keep])
-  assert.deepEqual(level.paths[0].riskWaivers, [{ when: [keep] }])
   assert.equal(level.paths[0].description, 'Preferred')
   assert.equal(path.riskWaivers.length, 2)
 })
-test('backup edits and path order survive undo, redo and a JSON reload', () => {
+
+test('pruning a factor walks nested OR groups and drops groups left empty', () => {
+  const keep = { factor: 'ANI_MATCH' }
+  const remove = { factor: 'DEVICE' }
+  const policy = {
+    levelRules: {
+      STANDARD: {
+        riskRequirements: {
+          match: 'ANY',
+          conditions: [remove],
+          groups: [{ match: 'ALL', conditions: [keep, remove] }, { match: 'ALL', conditions: [remove] }],
+        },
+        paths: [],
+      },
+    },
+  }
+  const edited = pruneFactorReferences(policy, 'DEVICE')
+  assert.deepEqual(edited.levelRules.STANDARD.riskRequirements, {
+    match: 'ANY',
+    groups: [{ match: 'ALL', conditions: [keep] }],
+  })
+})
+test('backup edits and route order survive undo, redo and a JSON reload', () => {
   const paths = [
-    { pathId: 'primary', pathIndex: 0, backupTokens: null },
-    { pathId: 'fallback', pathIndex: 1 },
+    { pathId: 'primary', backupTokens: null },
+    { pathId: 'fallback' },
   ]
   const first = toggleAlternative(paths[0], 'PIN', 'OTP')
   const reordered = movePath([first, paths[1]], 1, -1)
   assert.deepEqual(
-    reordered.map((p) => [p.pathId, p.pathIndex]),
-    [
-      ['fallback', 0],
-      ['primary', 1],
-    ],
+    reordered.map((p) => p.pathId),
+    ['fallback', 'primary'],
   )
   const edited = editDraft(loadDraft({ paths }), { paths: reordered })
   const undo = moveInHistory(edited, true)
@@ -60,6 +79,12 @@ test('backup edits and path order survive undo, redo and a JSON reload', () => {
   const restored = loadDraft(JSON.parse(JSON.stringify(moveInHistory(undo, false).current)))
   assert.deepEqual(restored.current.paths[1].backupTokens, { PIN: ['OTP'] })
   assert.equal(toggleAlternative(first, 'PIN', 'OTP').backupTokens, null)
+})
+test('tokens can be reordered inside a route', () => {
+  const tokens = ['PIN', 'ACCOUNT_NUMBER', 'OTP']
+  assert.deepEqual(moveToken(tokens, 2, -1), ['PIN', 'OTP', 'ACCOUNT_NUMBER'])
+  assert.deepEqual(moveToken(tokens, 0, 1), ['ACCOUNT_NUMBER', 'PIN', 'OTP'])
+  assert.deepEqual(tokens, ['PIN', 'ACCOUNT_NUMBER', 'OTP'])
 })
 test('a delayed save acknowledges only the submitted version, including after undo', () => {
   const first = {},

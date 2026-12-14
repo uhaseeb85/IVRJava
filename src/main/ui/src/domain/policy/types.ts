@@ -1,16 +1,16 @@
-import { type RiskCondition, type RiskPolicy, type RiskWaiver } from '../../lib/api'
+import { type RiskCondition, type RiskConditionSpec, type RiskPolicy, type RiskWaiver } from '../../lib/api'
 import { type TOKENS } from '../../lib/ivrMeta'
 
 export type TokenType = (typeof TOKENS)[number]
 
 export interface AuthPath {
   pathId?: string
-  pathIndex: number
   description: string
+  /** Tokens every caller must provide, in the order the IVR should offer them. */
   requiredTokens: TokenType[]
   backupTokens: Record<string, TokenType[]> | null
-  /** Risk predicates that make this path eligible; all must hold (omitted = always). */
-  riskConditions?: RiskCondition[] | null
+  /** Risk predicates that make this path eligible (omitted = always). */
+  riskConditions?: RiskConditionSpec | null
   riskWaivers?: RiskWaiver[] | null
 }
 
@@ -19,7 +19,7 @@ export interface LevelRule {
   paths: AuthPath[]
   maxRetriesPerToken: number
   lockoutSeconds: number
-  riskRequirements?: RiskCondition[] | null
+  riskRequirements?: RiskConditionSpec | null
 }
 
 export interface PartyCondition {
@@ -33,6 +33,7 @@ export interface Group {
 }
 export interface LevelDeterminationRule extends Group {
   ruleId?: string
+  /** Optional author label shown in the rule list (not used by the engine). */
   requirementId?: string
   description?: string
   level: string

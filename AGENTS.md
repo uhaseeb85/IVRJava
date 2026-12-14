@@ -184,14 +184,18 @@ config/transfers/           # External transfer policy files (repo root)
 
 Brand rules live in `./config/brands/*.json` (external directory). Each file defines:
 - **`levelRules`** — one `LevelRule` per `AuthLevel` (BASIC, STANDARD, ELEVATED, etc.)
-  - **`paths`** — ordered list of token paths; [0] = primary, [1..n] = fallbacks
-    - **`pathIndex`** — 0-based position
+  - **`paths`** — ordered routes; [0] = primary, [1..n] = alternatives
     - **`description`** — human label
-    - **`requiredTokens`** — all must validate to complete the path
+    - **`requiredTokens`** — all must validate; the IVR asks in this array order
     - **`backupTokens`** *(optional)* — map from required token to alternatives that satisfy the slot
-  - **`maxRetriesPerToken`** — default attempts before path fallback or lockout
+    - **`riskConditions`** *(optional)* — AND/OR group that gates this route
+    - **`riskWaivers`** *(optional)* — a `when` group plus tokens to drop while it holds
+  - **`riskRequirements`** *(optional)* — AND/OR group that must hold for the level
+  - **`maxRetriesPerToken`** — default attempts before trying the next route or locking
   - **`tokenRetryLimits`** — per-token retry overrides; values here take precedence over `maxRetriesPerToken`
-  - **`lockoutSeconds`** — lockout duration when all paths exhausted
+  - **`lockoutSeconds`** — lockout duration when all routes are exhausted
+
+Risk groups use `{ "match": "ALL" | "ANY", "conditions": [...], "groups": [...] }` and nest, so `(A AND B) OR C` is expressible. A plain array is still accepted and means `ALL`. Legacy `pathIndex` fields are ignored — route order is the array order.
 
 Add a new brand by creating a new `.json` file in the `config/brands/` directory and restarting, or via the UI/API.
 

@@ -9,6 +9,7 @@ import com.yourco.ivr.domain.TokenType;
 import com.yourco.ivr.domain.config.BrandAuthConfig;
 import com.yourco.ivr.domain.config.LevelRule;
 import com.yourco.ivr.domain.config.RiskCondition;
+import com.yourco.ivr.domain.config.RiskConditionGroup;
 import com.yourco.ivr.domain.config.RiskFactorDefinition;
 import com.yourco.ivr.domain.config.RiskOperator;
 import com.yourco.ivr.domain.config.RiskPolicyConfig;
@@ -114,7 +115,6 @@ class RiskPolicyIntegrationTest {
 
     private static LevelRule levelRule(TokenType... tokens) {
         TokenPath path = new TokenPath();
-        path.setPathIndex(0);
         path.setRequiredTokens(Arrays.asList(tokens));
         LevelRule rule = new LevelRule();
         rule.setPaths(Collections.singletonList(path));
@@ -126,8 +126,8 @@ class RiskPolicyIntegrationTest {
     /** Identification-only brand whose NONE level requires GREEN trust. */
     private void registerIdentificationBrandGatedOnTrust() {
         LevelRule noneRule = levelRule(TokenType.ACCOUNT_NUMBER);
-        noneRule.setRiskRequirements(Collections.singletonList(
-            condition("TRUST_ID", RiskOperator.EQUALS, "GREEN")));
+        noneRule.setRiskRequirements(RiskConditionGroup.allOf(Collections.singletonList(
+            condition("TRUST_ID", RiskOperator.EQUALS, "GREEN"))));
 
         Map<AuthLevel, LevelRule> levels = new HashMap<>();
         levels.put(AuthLevel.NONE, noneRule);
@@ -141,8 +141,8 @@ class RiskPolicyIntegrationTest {
     /** Auth brand whose STANDARD level is redirected (not capped) when trust is RED. */
     private void registerRedirectBrand() {
         LevelRule standard = levelRule(TokenType.ACCOUNT_NUMBER);
-        standard.setRiskRequirements(Collections.singletonList(
-            condition("TRUST_ID", RiskOperator.EQUALS, "GREEN")));
+        standard.setRiskRequirements(RiskConditionGroup.allOf(Collections.singletonList(
+            condition("TRUST_ID", RiskOperator.EQUALS, "GREEN"))));
 
         RiskPolicyConfig risk = new RiskPolicyConfig();
         risk.setOnUnmetRequirement(RiskUnmetAction.REDIRECT_TO_AGENT);

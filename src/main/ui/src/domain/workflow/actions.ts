@@ -10,6 +10,7 @@ export const decisionLabels = {
   REVISE: 'Request technical changes',
   REJECT: 'Reject',
   WITHDRAW: 'Withdraw',
+  DISCARD: 'Discard draft',
   REOPEN: 'Reopen as draft',
   REBASE: 'Update baseline',
 }

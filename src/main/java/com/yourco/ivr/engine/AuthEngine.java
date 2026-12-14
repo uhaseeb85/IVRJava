@@ -32,6 +32,7 @@ import org.springframework.stereotype.Service;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -235,8 +236,9 @@ public class AuthEngine {
         LevelRule rule = active.rule();
         TokenPath activePath = active.path();
 
-        Set<TokenType> effectiveRequired = riskEvaluation.effectiveRequiredTokens(
-            config, session.getRiskProfile(), activePath);
+        Set<TokenType> effectiveRequired = new LinkedHashSet<>(
+            riskEvaluation.effectiveRequiredTokens(
+                config, session.getRiskProfile(), activePath));
         TokenType originalRequired = TokenSlotResolver.findNextRequired(session.getValidatedTokens(), effectiveRequired);
         if (originalRequired == null) {
             return completeAuthentication(session, config);

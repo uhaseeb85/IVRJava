@@ -1,6 +1,8 @@
 package com.yourco.ivr.service.brand;
 
+import com.yourco.ivr.domain.config.ConditionMatch;
 import com.yourco.ivr.domain.config.RiskCondition;
+import com.yourco.ivr.domain.config.RiskConditionGroup;
 import com.yourco.ivr.domain.config.RiskFactorDefinition;
 import com.yourco.ivr.domain.config.RiskValueType;
 import com.yourco.ivr.risk.RiskFactorCatalog;
@@ -10,6 +12,45 @@ import java.util.List;
 import java.util.Map;
 
 public final class RiskConditionValidator {
+
+    /**
+     * Validates a condition group recursively. Null or an empty {@code ALL} group means "no
+     * restrictions"; an empty {@code ANY} group can never match and is rejected.
+     */
+    static ValidationResult validateRiskConditionGroup(
+            String context,
+            RiskConditionGroup group,
+            Map<String, RiskFactorDefinition> definitions) {
+        if (group == null) {
+            return ValidationResult.ok();
+        }
+        if (group.isEmpty() && group.getMatch() == ConditionMatch.ANY) {
+            return ValidationResult.error(
+                    context + " (ANY) must define at least one condition or group");
+        }
+        ValidationResult conditions =
+                validateRiskConditions(context, group.getConditions(), definitions);
+        if (!conditions.isValid()) {
+            return conditions;
+        }
+        if (group.getGroups() != null) {
+            for (int i = 0; i < group.getGroups().size(); i++) {
+                RiskConditionGroup child = group.getGroups().get(i);
+                if (child == null) {
+                    return ValidationResult.error(
+                            context + ".groups[" + i + "] must not be null");
+                }
+                ValidationResult check =
+                        validateRiskConditionGroup(
+                                context + ".groups[" + i + "]", child, definitions);
+                if (!check.isValid()) {
+                    return check;
+                }
+            }
+        }
+        return ValidationResult.ok();
+    }
+
     /** Validates a condition list against the factor catalog. Null/empty means no restrictions. */
     static ValidationResult validateRiskConditions(
             String context,

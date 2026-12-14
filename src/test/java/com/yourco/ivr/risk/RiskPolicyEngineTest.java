@@ -7,6 +7,7 @@ import com.yourco.ivr.domain.TokenType;
 import com.yourco.ivr.domain.config.BrandAuthConfig;
 import com.yourco.ivr.domain.config.LevelRule;
 import com.yourco.ivr.domain.config.RiskCondition;
+import com.yourco.ivr.domain.config.RiskConditionGroup;
 import com.yourco.ivr.domain.config.RiskFactorDefinition;
 import com.yourco.ivr.domain.config.RiskOperator;
 import com.yourco.ivr.domain.config.RiskPolicyConfig;
@@ -58,7 +59,7 @@ class RiskPolicyEngineTest {
     }
 
     private static LevelRule withRequirements(LevelRule rule, RiskCondition... conditions) {
-        rule.setRiskRequirements(Arrays.asList(conditions));
+        rule.setRiskRequirements(RiskConditionGroup.allOf(Arrays.asList(conditions)));
         return rule;
     }
 
@@ -95,7 +96,8 @@ class RiskPolicyEngineTest {
     }
 
     private static LevelRule withPathConditions(LevelRule rule, RiskCondition... conditions) {
-        rule.getPaths().get(0).setRiskConditions(Arrays.asList(conditions));
+        rule.getPaths().get(0).setRiskConditions(
+            RiskConditionGroup.allOf(Arrays.asList(conditions)));
         return rule;
     }
 
